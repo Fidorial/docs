@@ -1,13 +1,13 @@
 ---
 title: Événements
-description: S'abonner aux événements du serveur, choisir une priorité, modifier ou annuler une action.
+description: S'abonner aux événements du serveur, choisir une priorité, modifier ou annuler une action, et publier les tiens.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-Un événement est un objet que le serveur publie quand il se passe quelque chose : un bloc est
-cassé, un joueur parle, le serveur démarre… Un plugin s'y abonne pour être prévenu, et parfois pour
-changer ce qui va se passer.
+Un événement est un objet que le serveur publie quand quelque chose se passe : un bloc est cassé, un
+joueur parle, un piston bouge, le serveur démarre… Un plugin s'y abonne pour être prévenu, et parfois
+pour changer ce qui est sur le point d'arriver.
 
 ## S'abonner
 
@@ -18,41 +18,41 @@ ctx.events().subscribe(PlayerJoinEvent.class, event ->
         ctx.logger().info("{} vient d'arriver", event.player().name()));
 ```
 
-Le listener est appelé à chaque fois que l'événement est publié. `subscribe` renvoie une
-`Subscription`, utile pour [se désabonner](#se-désabonner) plus tard.
+Le listener est appelé à chaque publication de l'événement. `subscribe` renvoie une `Subscription`,
+utile pour [se désabonner](#se-désabonner) plus tard.
 
 ## Annuler une action
 
-Les événements qui implémentent `Cancellable` décrivent une action **qui n'a pas encore eu lieu**.
-Si l'événement est annulé, le serveur ne fait pas l'action :
+Les événements qui implémentent `Cancellable` décrivent une action **qui n'a pas encore eu lieu**. Si
+l'événement est annulé, le serveur ne fait pas l'action :
 
 ```java
 ctx.events().subscribe(BlockBreakEvent.class, EventPriority.HIGH, event -> {
-    if (event.position().y() < 0) {
+    if (event.position().blockY() < 0) {
         event.setCancelled(true);
         event.player().sendMessage(Component.text("Pas sous la couche 0 !", NamedTextColor.RED));
     }
 });
 ```
 
-Ici, le bloc reste en place et le client est resynchronisé. Il n'y a ni paquet envoyé aux autres
-joueurs, ni écriture sur le disque, ni mise à jour des fluides.
+Ici le bloc reste en place et le client est resynchronisé. Aucun paquet ne part vers les autres
+joueurs, rien n'est écrit sur le disque, et aucun fluide n'est mis à jour.
 
 <Aside type="note">
-	Annuler un événement n'arrête pas sa distribution : les listeners suivants sont quand même
-	appelés et peuvent le « dés-annuler » avec `setCancelled(false)`. Le serveur ne regarde le
-	drapeau qu'une fois tous les listeners passés.
+	Annuler un événement n'arrête pas sa distribution : les listeners suivants sont quand même appelés
+	et peuvent le « désannuler » avec `setCancelled(false)`. Le serveur ne regarde le drapeau qu'une
+	fois tous les listeners passés.
 </Aside>
 
 ## Modifier un événement
 
-Certains événements ont des setters. Par exemple, on peut réécrire un message de chat avant
-qu'il soit diffusé :
+Beaucoup d'événements ont des setters, ou te donnent une liste modifiable. Par exemple, on peut
+réécrire un message de chat avant qu'il soit diffusé :
 
 ```java
 ctx.events().subscribe(PlayerChatEvent.class, event -> {
-    final String texte = PlainTextComponentSerializer.plainText().serialize(event.message());
-    if (texte.contains("mot interdit")) {
+    final String text = PlainTextComponentSerializer.plainText().serialize(event.message());
+    if (text.contains("mot interdit")) {
         event.setCancelled(true);
         return;
     }
@@ -60,15 +60,26 @@ ctx.events().subscribe(PlayerChatEvent.class, event -> {
 });
 ```
 
+ou changer ce que lâche un bloc cassé. `drops()` est tiré de la loot table du bloc avec l'outil
+utilisé ; ce que les listeners y laissent est lâché, quel que soit le mode de jeu :
+
+```java
+ctx.events().subscribe(BlockBreakEvent.class, event -> {
+    if (event.block().key().equals(BlockTypeKeys.DIAMOND_ORE)) {
+        event.drops().add(ItemStack.of(ItemKeys.EMERALD));
+    }
+});
+```
+
 ## Les priorités
 
-Quand plusieurs listeners écoutent le même événement, ils sont appelés de `LOWEST` à `MONITOR` :
+Quand plusieurs listeners observent le même événement, ils sont appelés de `LOWEST` à `MONITOR` :
 
 | Priorité | Usage |
 | --- | --- |
 | `LOWEST`, `LOW` | Passer en premier, et laisser les autres revenir sur ta décision. |
 | `NORMAL` | La valeur par défaut. |
-| `HIGH`, `HIGHEST` | Passer après les autres, donc avoir le dernier mot. |
+| `HIGH`, `HIGHEST` | Passer après les autres, pour avoir le dernier mot. |
 | `MONITOR` | Observer le résultat final. **Ne modifie jamais l'événement** à cette priorité. |
 
 Un listener `MONITOR` sert typiquement aux logs ou aux statistiques :
@@ -91,38 +102,49 @@ ctx.events().subscribe(PlayerEvent.class, event ->
         ctx.logger().debug("{} : {}", event.getClass().getSimpleName(), event.player().name()));
 ```
 
-De même, `PlayerSignedChatEvent` hérite de `PlayerChatEvent`. Un listener sur `PlayerChatEvent`
-voit donc passer les messages signés comme les autres.
+C'est pareil pour `RedstoneEvent`, `FarmingEvent`, `MobEvent`, `PortalEvent`, `HopperEvent`… Et
+`PlayerSignedChatEvent` étend `PlayerChatEvent` : un listener sur `PlayerChatEvent` voit donc aussi les
+messages signés.
+
+<Aside type="tip">
+	Les événements de redstone et d'agriculture ne sont construits que si au moins un listener y est
+	abonné : ils ne coûtent rien quand personne n'écoute. Abonne-toi au type le plus précis possible.
+</Aside>
 
 ## Sur quel thread ?
 
-Le listener tourne **sur le thread qui publie l'événement**, de façon synchrone. Selon l'événement,
-ce n'est pas le même thread :
+Le listener s'exécute **sur le thread qui publie l'événement**, de façon synchrone. Selon
+l'événement, ce n'est pas le même thread :
 
-- `BlockBreakEvent`, `BlockPlaceEvent` et `PlayerJoinEvent` sont publiés sur le **thread de la
-  région** qui possède le bloc ou le joueur ;
-- le chat, la connexion, le ping de la liste des serveurs et, pour l'instant, les attaques d'un
-  joueur (`PlayerAttackEntityEvent` et les dégâts qui suivent) passent par les **threads réseau** ;
-- `ServerStartedEvent` et `ServerStoppingEvent` sont publiés par le thread qui démarre ou arrête
-  le serveur.
+- **Le thread de la région** qui possède le bloc ou l'entité : les événements de blocs
+  (`BlockBreakEvent`, `BlockPlaceEvent`, distributeurs, entonnoirs), `PlayerJoinEvent`,
+  `PlayerMoveEvent`, les événements d'items (`PlayerUseItemEvent`, `PlayerDropItemEvent`…), les
+  attaques et les dégâts (`PlayerAttackEntityEvent`, `EntityDamageEvent`), les événements de mobs, de
+  redstone, d'agriculture et de portails. Tu peux modifier le bloc ou l'entité directement dans le
+  listener.
+- **Un thread réseau** : le chat (`PlayerChatEvent`), la connexion (`PlayerLoginAttemptEvent`), le ping
+  de la liste des serveurs (`ServerStatusRequestEvent`), les boutons de dialogue
+  (`PlayerDialogActionEvent`) et `PlayerQuitEvent`.
+- **Le thread qui démarre ou arrête le serveur** : `ServerStartedEvent` et `ServerStoppingEvent`.
 
-Pour les autres, ne suppose rien.
+Pour les autres (`GameRuleChangeEvent`, par exemple, vient de celui qui change la règle), ne suppose
+rien.
 
 Dans tous les cas : **ne bloque jamais un listener** (pas d'I/O, pas d'attente). Pour agir sur un
-joueur ou une entité depuis un autre thread, passe par `player.execute(...)`. Tout est expliqué
-dans [Threads et régions](/fr/guides/threads/).
+joueur ou une entité depuis un autre thread, passe par `player.execute(...)`. Tout est expliqué dans
+[Threads et régions](/fr/guides/threads/).
 
-Si un listener lève une exception, elle est loguée avec le nom du plugin, et les autres listeners
+Si un listener lève une exception, elle est loguée avec le nom du plugin et les autres listeners
 sont quand même appelés.
 
 ## Se désabonner
 
-Le serveur retire tout seul, à la désactivation du plugin, les abonnements faits **pendant
+Quand le plugin est désactivé, le serveur retire automatiquement les abonnements faits **pendant
 `onLoad()` ou `onEnable()`**. C'est le cas le plus courant.
 
-<Aside type="caution" title="Abonnements faits plus tard">
-	Un abonnement fait ailleurs (dans une commande, une tâche planifiée, un autre listener…) n'est
-	pas rattaché à ton plugin et **ne sera pas retiré automatiquement**. Garde la `Subscription` et
+<Aside type="caution" title="Les abonnements faits plus tard">
+	Un abonnement fait ailleurs (dans une commande, une tâche planifiée, un autre listener…) n'est pas
+	rattaché à ton plugin et **ne sera pas retiré automatiquement**. Garde la `Subscription` et
 	ferme-la toi-même dans `onDisable()`.
 </Aside>
 
@@ -140,8 +162,8 @@ public void onDisable() {
 
 ## Refuser une connexion
 
-`PlayerLoginAttemptEvent` est annulable, mais mieux vaut utiliser `refuse(...)`, qui annule
-**et** donne une raison au joueur :
+`PlayerLoginAttemptEvent` est annulable, mais `refuse(...)` est préférable : il annule **et** donne
+une raison au joueur :
 
 ```java
 ctx.events().subscribe(PlayerLoginAttemptEvent.class, event -> {
@@ -151,36 +173,178 @@ ctx.events().subscribe(PlayerLoginAttemptEvent.class, event -> {
 });
 ```
 
-Un joueur banni ou absent de la whitelist arrive déjà refusé dans l'événement. Un listener peut
-le laisser entrer avec `setCancelled(false)`.
+Un joueur banni, ou absent de la whitelist, arrive déjà refusé dans l'événement. Un listener peut le
+laisser entrer avec `setCancelled(false)`. L'événement dit aussi si le joueur a été authentifié
+(`authenticated()`) et si un autre serveur l'a envoyé ici (`transferred()`) ; il peut lire un cookie du
+client avant de décider (voir [Messages de plugin et transferts](/fr/guides/messaging/#les-cookies)).
+
+## Personnaliser la liste des serveurs
+
+`ServerStatusRequestEvent` est publié chaque fois qu'un client interroge le serveur pour la liste
+multijoueur. Remplace le statut pour répondre autrement :
+
+```java
+ctx.events().subscribe(ServerStatusRequestEvent.class, event -> event.status(event.status().toBuilder()
+        .description(Component.text("Bienvenue sur mon serveur", NamedTextColor.LIGHT_PURPLE))
+        .build()));
+```
+
+Pour changer la description, l'icône ou la limite de joueurs une bonne fois pour tous les pings,
+utilise plutôt `server().listing()` (voir [Chat et liste des serveurs](/fr/guides/chat/#la-liste-des-serveurs)).
+
+## Tes propres événements
+
+N'importe quelle classe qui implémente `Event` (et `Cancellable` si elle décrit quelque chose qui n'a
+pas encore eu lieu) peut être publiée sur le bus. Les plugins qui
+[dépendent](/fr/reference/fidorial-json/#dépendances) du tien peuvent alors l'écouter :
+
+```java
+public final class WarpEvent implements Event, Cancellable {
+    private final Player player;
+    private final String warp;
+    private boolean cancelled;
+
+    public WarpEvent(final Player player, final String warp) {
+        this.player = player;
+        this.warp = warp;
+    }
+
+    public Player player() { return player; }
+    public String warp() { return warp; }
+    @Override public boolean isCancelled() { return cancelled; }
+    @Override public void setCancelled(final boolean cancelled) { this.cancelled = cancelled; }
+}
+```
+
+```java
+final WarpEvent event = ctx.server().events().post(new WarpEvent(player, "spawn"));
+if (!event.isCancelled()) {
+    // téléporter le joueur
+}
+```
+
+`post` distribue l'événement de façon synchrone, sur le thread appelant, et le renvoie tel que les
+listeners l'ont laissé.
 
 ## Liste des événements
 
-Tous les événements sont dans `fr.fidorial.event` et ses sous-packages.
+Tous les événements sont dans `fr.fidorial.event` et ses sous-packages. ✔ marque ceux qui sont
+annulables.
 
-| Événement | Annulable | Publié quand… |
+### Serveur
+
+| Événement | | Publié quand… |
 | --- | :---: | --- |
 | `server.ServerStartedEvent` | | le serveur a fini de démarrer (mondes chargés, plugins activés, réseau ouvert). |
-| `server.ServerStoppingEvent` | | le serveur commence à s'arrêter, avant d'expulser les joueurs. |
+| `server.ServerStoppingEvent` | | le serveur commence à s'arrêter, avant d'expulser les joueurs et de désactiver les plugins. |
 | `server.ServerStatusRequestEvent` | | un client demande le statut affiché dans la liste des serveurs. |
-| `server.GameRuleChangeEvent` | ✔ | juste avant qu'une game rule change. |
-| `player.PlayerLoginAttemptEvent` | ✔ | un client essaie de se connecter. |
+| `server.GameRuleChangeEvent` | ✔ | juste avant qu'une règle du jeu change, pour tout le serveur ou un monde. `setNewValue(...)` change la valeur appliquée. |
+
+### Joueurs
+
+| Événement | | Publié quand… |
+| --- | :---: | --- |
+| `player.PlayerLoginAttemptEvent` | ✔ | un client tente de se connecter. |
 | `player.PlayerJoinEvent` | | un joueur est entré dans le monde. |
 | `player.PlayerQuitEvent` | | un joueur quitte le monde. |
+| `player.PlayerMoveEvent` | ✔ | un joueur se déplace ou tourne. L'annuler le renvoie à `from()`. |
+| `player.PlayerInputEvent` | | un joueur appuie sur une touche de déplacement ou la relâche. |
 | `player.PlayerChatEvent` | ✔ | un joueur envoie un message, avant sa diffusion. |
 | `player.PlayerSignedChatEvent` | ✔ | idem, pour un message signé par le client (sous-type du précédent). |
-| `block.BlockBreakEvent` | ✔ | un joueur casse un bloc, avant qu'il soit retiré. |
-| `block.BlockPlaceEvent` | ✔ | un joueur pose un bloc, avant qu'il soit écrit dans le monde. |
-| `player.PlayerAttackEntityEvent` | ✔ | un joueur frappe une entité, avant les dégâts. |
-| `entity.EntityDamageEvent` | ✔ | une entité va subir des dégâts, avant armure et knockback. |
-| `entity.EntityDeathEvent` | | une entité meurt. |
-| `player.PlayerDeathEvent` | | un joueur meurt (sous-type du précédent). |
+| `player.PlayerSwingEvent` | ✔ | un joueur balance le bras avec la touche d'attaque, qu'il touche quelque chose ou non. |
+| `player.PlayerAttackEntityEvent` | ✔ | un joueur frappe une entité, avant les dégâts. Dégâts, recul et coup balayé se modifient. |
+| `player.PlayerUseItemEvent` | ✔ | un joueur utilise ce qu'il tient sans viser de bloc. |
+| `player.PlayerDropItemEvent` | ✔ | un joueur appuie sur la touche pour jeter l'item en main. |
+| `player.PlayerPickupItemEvent` | ✔ | un joueur passe sur un item au sol. |
+| `player.PlayerSwapHandItemsEvent` | ✔ | un joueur échange les items de ses deux mains. |
+| `player.PlayerItemHeldEvent` | ✔ | un joueur sélectionne une autre case de la barre d'action. |
+| `player.PlayerOpenInventoryEvent` | ✔ | une fenêtre va s'ouvrir par-dessus l'inventaire du joueur (coffre, établi, coffre de l'Ender…). |
+| `player.PlayerPrepareCraftEvent` | | la grille de craft d'un joueur change, une fois la recette correspondante cherchée. |
+| `player.PlayerCraftItemEvent` | ✔ | un joueur prend le résultat d'un craft, avant que les ingrédients soient retirés. |
+| `player.PlayerCreateMapEvent` | ✔ | un joueur utilise une carte vierge. |
+| `player.PlayerDeathEvent` | | un joueur meurt (sous-type de `EntityDeathEvent`). |
 | `player.PlayerRespawnEvent` | | un joueur mort clique sur « Réapparaître ». |
-| `player.PlayerOpenEnderChestEvent` | ✔ | un joueur va ouvrir un ender chest. |
-| `player.PlayerDialogActionEvent` | | un joueur clique sur un bouton de dialogue à action personnalisée. |
+| `player.PlayerDialogActionEvent` | | un joueur clique sur un bouton de dialogue avec une action personnalisée. |
 | `player.PlayerPostEffectsModifyEvent` | ✔ | les post-effets d'un joueur vont changer. |
 
-<Aside type="caution">
-	`PlayerMoveEvent` existe dans l'API mais **n'est pas encore publié** par le serveur : t'y abonner
-	n'a aucun effet pour l'instant.
-</Aside>
+### Blocs
+
+| Événement | | Publié quand… |
+| --- | :---: | --- |
+| `block.BlockBreakEvent` | ✔ | un joueur casse un bloc, avant qu'il soit retiré. `drops()` se modifie. |
+| `block.BlockPlaceEvent` | ✔ | un joueur pose un bloc, avant qu'il soit écrit dans le monde. |
+| `block.BlockDispenseEvent` | ✔ | un distributeur ou un dropper va agir avec un item. |
+| `block.HopperMoveItemEvent` | ✔ | un entonnoir va pousser ou tirer des items. |
+| `block.HopperPickupItemEvent` | ✔ | un entonnoir va ramasser un item posé au-dessus de lui. |
+
+### Entités
+
+| Événement | | Publié quand… |
+| --- | :---: | --- |
+| `entity.EntityDamageEvent` | ✔ | une entité va subir des dégâts, avant l'armure et le recul. |
+| `entity.EntityBlockAttackEvent` | ✔ | un bouclier levé va bloquer un coup. L'annuler laisse passer le coup. |
+| `entity.EntityResurrectEvent` | ✔ | un totem d'immortalité va sauver une entité. |
+| `entity.EntityDeathEvent` | | une entité meurt. |
+| `entity.EntityEffectEvent` | ✔ | un effet va être ajouté, modifié, retiré ou expirer. |
+| `entity.EntityShootProjectileEvent` | ✔ | une entité tire ou lance un projectile (arc, arbalète, trident…). |
+| `entity.ProjectileHitEvent` | ✔ | un projectile touche une entité ou un bloc. L'annuler le laisse continuer. |
+
+### Mobs
+
+| Événement | | Publié quand… |
+| --- | :---: | --- |
+| `mob.MobTargetEvent` | ✔ | un mob va prendre une nouvelle cible. |
+| `mob.MobChangeBlockEvent` | ✔ | un mob va changer un bloc (un enderman qui en prend un, un zombie qui casse une porte…). |
+| `mob.MobExplodeEvent` | ✔ | un mob va exploser, comme un creeper. |
+| `mob.MobConvertEvent` | ✔ | un mob va se changer en un autre (un zombie qui se noie, une meuhshroom tondue…). |
+| `mob.MobTeleportEvent` | ✔ | un mob va se téléporter de lui-même, comme un enderman. |
+| `mob.MobShearEvent` | ✔ | un joueur va tondre un mob. |
+| `mob.CubeSplitEvent` | ✔ | un slime, un cube de magma ou un cube de soufre meurt et va se diviser. |
+| `mob.SulfurCubeSwallowEvent` | ✔ | un cube de soufre va avaler un bloc. |
+| `mob.SulfurCubeKickEvent` | ✔ | un cube de soufre qui tient un bloc va être projeté. |
+
+### Redstone
+
+Publiés sur le thread de la région, construits seulement si quelqu'un écoute. Voir
+[Redstone](/fr/guides/redstone/).
+
+| Événement | | Publié quand… |
+| --- | :---: | --- |
+| `redstone.RedstoneDustPowerEvent` | ✔ | de la poudre de redstone va changer la puissance qu'elle porte. |
+| `redstone.RedstoneOutputEvent` | ✔ | un composant va changer le signal qu'il émet (levier, bouton, torche…). |
+| `redstone.RedstoneInputEvent` | ✔ | un bloc qui écoute la redstone va réagir au fait d'être alimenté ou non. |
+| `redstone.RedstoneUpdateEvent` | ✔ | un bloc de redstone apprend qu'un de ses voisins a changé. |
+| `redstone.PistonExtendEvent` | ✔ | un piston va s'étendre. `movedBlocks()` et `brokenBlocks()` disent ce qu'il pousse. |
+| `redstone.PistonRetractEvent` | ✔ | un piston va se rétracter. |
+
+### Agriculture
+
+Publiés sur le thread de la région, construits seulement si quelqu'un écoute. Voir
+[Agriculture](/fr/guides/farming/).
+
+| Événement | | Publié quand… |
+| --- | :---: | --- |
+| `farming.SoilTillEvent` | ✔ | un joueur va labourer un bloc avec une houe. |
+| `farming.SoilMoistureEvent` | ✔ | une terre labourée va devenir plus humide ou plus sèche. |
+| `farming.SoilRevertEvent` | ✔ | une terre labourée va redevenir de la terre. |
+| `farming.SoilTrampleEvent` | ✔ | une entité qui atterrit sur une terre labourée va la piétiner (sous-type du précédent). |
+| `farming.PlantGrowEvent` | ✔ | une plante va pousser. |
+| `farming.PlantFertilizeEvent` | ✔ | un engrais va être utilisé sur une plante. |
+| `farming.HarvestEvent` | ✔ | un bloc agricole va lâcher ce qu'il donne. |
+
+### Portails
+
+Voir [Portails](/fr/guides/portals/).
+
+| Événement | | Publié quand… |
+| --- | :---: | --- |
+| `portal.PortalOpenEvent` | ✔ | un cadre va s'ouvrir. |
+| `portal.PortalFrameFillEvent` | ✔ | un bloc de cadre va être complété (un œil de l'Ender dans un cadre de portail de l'End…). |
+| `portal.PortalCloseEvent` | ✔ | un portail va se fermer. |
+| `portal.PortalExitCreateEvent` | ✔ | la sortie dont un voyageur a besoin va être construite de l'autre côté. |
+| `portal.EntityPortalEnterEvent` | ✔ | une entité entre dans un portail. |
+| `portal.EntityPortalReadyEvent` | ✔ | une entité a attendu assez longtemps dans un portail et va voyager. |
+| `portal.EntityPortalTeleportEvent` | ✔ | la sortie d'un voyageur est connue, juste avant qu'il soit déplacé. |
+| `portal.EntityPortalExitEvent` | | une entité est sortie d'un portail de l'autre côté. |
+| `portal.EntityPortalLeaveEvent` | | une entité est sortie d'un portail sans voyager. |
+| `portal.PlayerCreditsEvent` | ✔ | le générique va défiler pour un joueur. |

@@ -36,7 +36,7 @@ Pour plus de contrôle, pars de `DialogBase.builder(titre)` :
 final DialogBase base = DialogBase.builder(Component.text("Réglages"))
         .externalTitle(Component.text("Réglages"))     // libellé des boutons qui mènent ici
         .body(Component.text("Choisis tes options."))
-        .body(DialogBody.item(ItemStack.of(ItemKeys.COMPASS.key())).build())
+        .body(DialogBody.item(ItemStack.of(ItemKeys.COMPASS)).build())
         .canCloseWithEscape(true)
         .afterAction(DialogAfterAction.CLOSE)          // CLOSE, NONE ou WAIT_FOR_RESPONSE
         .build();
@@ -127,25 +127,30 @@ plusieurs boutons d'un même formulaire (`additions` contenant `bouton: "enregis
 
 ## Dialogues enregistrés et menu pause
 
-Un dialogue peut aussi être **enregistré** sous une clé. Les dialogues enregistrés sont envoyés aux
-clients pendant leur connexion : on peut ensuite y faire référence par leur clé seule, et les
-ajouter au menu pause ou à la touche d'actions rapides :
+Un dialogue peut aussi être **enregistré** sous une clé, dans le [registre](/fr/guides/registries/)
+`dialog`. Les dialogues enregistrés sont envoyés aux clients pendant leur connexion : on peut ensuite y
+faire référence par leur clé seule, et les ajouter au menu pause ou à la touche d'actions rapides grâce
+aux tags vanilla :
 
 ```java
+public static final TypedKey<DialogDefinition> MENU = TypedKey.withRegistry(RegistryKey.DIALOG, "monplugin:menu");
+
 @Override
 public void onLoad(final PluginContext ctx) {
-    final DialogRegistry dialogues = ctx.server().registries().dialogs();
-    dialogues.register(Key.key("monplugin", "menu"), monMenu());
-    dialogues.addToPauseScreen(Key.key("monplugin", "menu"));
-    dialogues.addToQuickActions(Key.key("monplugin", "menu"));
+    final WritableRegistry<DialogDefinition> dialogues = ctx.server().registries().writable(RegistryKey.DIALOG);
+    dialogues.register(MENU, monMenu(), this);
+    dialogues.addToTag(DialogTagKeys.PAUSE_SCREEN_ADDITIONS, MENU, this);
+    dialogues.addToTag(DialogTagKeys.QUICK_ACTIONS, MENU, this);
 }
 
 // plus tard, n'importe où :
-player.showDialog(Dialog.reference(Key.key("monplugin", "menu")));
+player.showDialog(Dialog.reference(MENU));
 ```
 
-Enregistre-les dans `onLoad()` : les joueurs déjà connectés n'apprennent l'existence d'une nouvelle
-entrée qu'à leur prochain passage en phase de configuration. Retire-les dans `onDisable()` avec
-`dialogues.removeFromMenus(clé)` puis `dialogues.unregister(clé)`.
+Enregistre-les dans `onLoad()` : un changement fait une fois des joueurs connectés les renvoie en phase
+de configuration pour le recevoir. Tes dialogues et tes changements de tags sont retirés
+automatiquement quand le plugin est désactivé.
 
-`dialogues.registerFromJson(clé, json)` accepte un dialogue écrit au format des datapacks vanilla.
+`dialogues.registerFromJson(clé, json, this)` accepte un dialogue écrit au format des data packs vanilla,
+et `dialogues.overwrite(clé, dialogue, this)` en remplace un existant, vanilla compris (il revient quand
+ton plugin s'arrête).

@@ -1,0 +1,152 @@
+---
+title: Agriculture
+description: Suivre et annuler ce qui se passe sur les terres labourées, ajouter des plantes, des graines, des engrais et des sols labourables, et remplacer le moteur d'agriculture.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+L'agriculture couvre le sol (labouré, arrosé, desséché, piétiné), les plantes qui y poussent (cultures,
+tiges, cannes, pousses…), les engrais et les récoltes. Comme pour la [redstone](/fr/guides/redstone/),
+un plugin travaille à trois niveaux : les **événements**, les **comportements** des types de blocs, et
+le **moteur**.
+
+## Les événements d'agriculture
+
+Chaque événement d'agriculture est un `FarmingEvent` (`world()`, `position()`, `block()`), publié sur
+le thread de la région qui possède le bloc, avant le changement, et construit seulement si un listener
+y est abonné. Tous sont annulables.
+
+| Événement | Publié quand… |
+| --- | --- |
+| `SoilTillEvent` | un joueur va labourer un bloc avec une houe. |
+| `SoilMoistureEvent` | une terre labourée va devenir plus humide (eau, pluie) ou plus sèche. |
+| `SoilRevertEvent` | une terre labourée va redevenir de la terre (desséchée sans rien de planté…). |
+| `SoilTrampleEvent` | une entité qui atterrit sur une terre labourée va la piétiner (un `SoilRevertEvent`). |
+| `PlantGrowEvent` | une plante va pousser : une culture qui passe au stade suivant, une canne qui grandit d'un bloc… |
+| `PlantFertilizeEvent` | un engrais va être utilisé sur un bloc. |
+| `HarvestEvent` | un bloc agricole va lâcher ce qu'il donne ; `drops()` se modifie. |
+
+```java
+// Plus personne ne piétine les cultures.
+ctx.events().subscribe(SoilTrampleEvent.class, event -> event.setCancelled(true));
+
+// Les plantes arrêtent de pousser pendant les orages.
+ctx.events().subscribe(PlantGrowEvent.class, event -> {
+    if (event.world().weather().isThundering()) {
+        event.setCancelled(true);
+    }
+});
+```
+
+## Ta propre plante
+
+Pousser n'est pas une propriété de tous les blocs : la pierre ne change jamais, le blé mûrit. Le côté
+agricole d'un type de bloc est un `FarmingBehaviour`, attaché dans le `FarmingRegistry` ; un type de
+bloc qui n'en a pas ne pousse jamais, tient toujours debout, ne lâche rien et ignore l'engrais.
+
+Ici, la fleur de chorus (que le serveur laisse inerte) devient une culture de l'End : plantée sur de la
+pierre de l'End avec un fruit de chorus éclaté, elle mûrit stade après stade et donne des fruits de
+chorus.
+
+```java
+public final class PousseDeChorus implements FarmingBehaviour {
+
+    private static boolean estMure(final BlockData state) {
+        return !(state instanceof final Ageable ageable) || ageable.getAge() >= ageable.getMaximumAge();
+    }
+
+    private static BlockData plusVieille(final BlockData state) {
+        return state instanceof final Ageable ageable ? ageable.withAge(ageable.getAge() + 1) : state;
+    }
+
+    @Override
+    public boolean ticksRandomly(final BlockData state) {
+        return !estMure(state);
+    }
+
+    @Override
+    public void randomTick(final FarmingWorld world, final BlockPosition position, final BlockData state) {
+        if (world.random().nextInt(4) == 0) {
+            world.grow(position, plusVieille(state));    // publie PlantGrowEvent
+        }
+    }
+
+    @Override
+    public boolean canSurvive(final FarmingWorld world, final BlockPosition position, final BlockData state) {
+        final BlockData dessous = world.blockAt(position.relative(BlockFace.DOWN));
+        return dessous != null && dessous.key().equals(BlockTypeKeys.END_STONE);
+    }
+
+    @Override
+    public boolean canFertilize(final FarmingWorld world, final BlockPosition position, final BlockData state) {
+        return !estMure(state);
+    }
+
+    @Override
+    public void fertilize(final FarmingWorld world, final BlockPosition position, final BlockData state) {
+        world.grow(position, position, plusVieille(state), true);
+    }
+
+    @Override
+    public List<ItemStack> drops(final FarmingWorld world, final BlockPosition position, final BlockData state,
+                                 final ItemStack tool) {
+        if (!estMure(state)) {
+            return List.of(ItemStack.of(ItemKeys.POPPED_CHORUS_FRUIT));
+        }
+        return List.of(ItemStack.of(ItemKeys.CHORUS_FRUIT, 1 + world.random().nextInt(3)),
+                ItemStack.of(ItemKeys.POPPED_CHORUS_FRUIT));
+    }
+}
+```
+
+```java
+@Override
+public void onEnable() {
+    final FarmingRegistry agriculture = ctx.server().registries().farming();
+    agriculture.attach(BlockTypeKeys.CHORUS_FLOWER, new PousseDeChorus(), this);
+    agriculture.seed(ItemKeys.POPPED_CHORUS_FRUIT, BlockTypeKeys.CHORUS_FLOWER, this);   // l'item qui la plante
+}
+```
+
+| Méthode de `FarmingBehaviour` | Rôle |
+| --- | --- |
+| `ticksRandomly(state)`, `randomTick(...)` | Le bloc reçoit-il des ticks aléatoires, et que fait-il lors de l'un d'eux (pousser, se dessécher…). |
+| `tick(...)` | Un tick que le bloc s'est planifié avec `world.scheduleTick(...)`. |
+| `canSurvive(...)` | Le bloc peut-il tenir là ; demandé avant qu'il soit planté et chaque fois qu'un voisin change. Un bloc qui ne tient plus est détruit et lâche sa récolte. |
+| `canFertilize(...)`, `fertilize(...)` | Ce que fait un engrais. |
+| `drops(world, position, state, tool)` | Ce que donne le bloc quand on le récolte. |
+
+Les comportements tournent sur le thread de la région qui possède le bloc. Le `FarmingWorld` qu'ils
+reçoivent lit la lumière, le ciel, la pluie et l'eau autour d'un bloc, fait pousser les plantes (`grow`,
+qui publie `PlantGrowEvent`), change et détruit des blocs, les récolte et fait tomber des items. Sa
+lecture est permise depuis n'importe quel thread.
+
+## Les items et les sols
+
+Le registre dit aussi ce que les items font à la terre :
+
+```java
+final FarmingRegistry agriculture = ctx.server().registries().farming();
+
+agriculture.fertilizer(ItemKeys.DRAGON_BREATH, this);              // marche comme la poudre d'os
+agriculture.hoe(ItemKeys.TRIDENT, this);                            // laboure comme une houe
+final BlockData terreLabouree = Objects.requireNonNull(Blocks.data("minecraft:farmland"));
+agriculture.tillable(BlockTypeKeys.MYCELIUM, () -> terreLabouree, this); // les houes changent le mycélium en terre labourée
+```
+
+`plant(item)`, `isFertilizer(item)`, `isHoe(item)` et `tillage(sol)` le relisent.
+
+Tout ce qui est attaché avec ton plugin comme propriétaire (comportements, graines, engrais, houes,
+sols) est détaché quand il est désactivé, et le comportement vanilla qu'il remplaçait revient.
+
+## Remplacer le moteur
+
+Quels blocs reçoivent un tick aléatoire et quand, comment un changement atteint les plantes autour, et
+ce que font les items des joueurs : c'est le [service](/fr/guides/services/#remplaçables)
+`FarmingEngine`. Un plugin peut le remplacer, ou envelopper celui du serveur, sans toucher aux
+comportements. `engine.world(monde)` donne le `FarmingWorld` d'un monde chargé.
+
+<Aside type="note">
+	Les plantes ne poussent que dans les parties actives d'un monde : autour des joueurs, des chunks
+	forcés et des autres tickets qui font tourner une [région](/fr/guides/threads/).
+</Aside>

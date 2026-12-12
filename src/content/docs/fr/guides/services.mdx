@@ -6,20 +6,20 @@ description: Appeler les services du serveur, remplacer leur implémentation, et
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 
 Un **service** est une interface Java derrière laquelle le serveur range une partie de son
-comportement : générer un monde, sauvegarder les joueurs, résoudre les permissions… Le registre
-des services associe chaque interface à une ou plusieurs implémentations.
+comportement : générer un monde, sauvegarder les joueurs, résoudre les permissions, faire tourner la
+redstone… Le registre des services associe chaque interface à une ou plusieurs implémentations.
 
-C'est ce qui permet à un plugin de jouer le rôle d'un mod : au lieu de patcher le serveur, il
-fournit sa propre implémentation, et le serveur s'en sert à la place de la sienne.
+C'est ce qui permet à un plugin d'agir comme un mod : au lieu de patcher le serveur, il fournit sa
+propre implémentation, et le serveur l'utilise à la place de la sienne.
 
 ## Comment le registre choisit
 
 - Chaque implémentation est enregistrée avec une **priorité** (`ServicePriority`) : `LOWEST`, `LOW`,
   `NORMAL`, `HIGH` ou `HIGHEST`.
-- Quand on demande un service, on obtient l'implémentation de **plus haute priorité**. À priorité
-  égale, la première enregistrée gagne.
-- Le serveur enregistre les siennes en `LOWEST`. N'importe quel plugin peut donc passer devant,
-  même à la priorité par défaut (`NORMAL`).
+- Quand tu demandes un service, tu obtiens l'implémentation de **plus haute priorité**. À égalité,
+  c'est la première enregistrée qui gagne.
+- Le serveur enregistre les siennes en `LOWEST` : n'importe quel plugin peut donc passer devant, même
+  avec la priorité par défaut (`NORMAL`).
 
 On accède au registre par `ctx.services()` (ou `ctx.server().services()`, c'est le même objet).
 
@@ -29,42 +29,39 @@ On accède au registre par `ctx.services()` (ou `ctx.server().services()`, c'est
 | --- | --- |
 | `get(X.class)` | l'implémentation en place, ou lève `IllegalStateException` s'il n'y en a aucune. |
 | `find(X.class)` | un `Optional`, vide s'il n'y en a aucune. |
-| `findAll(X.class)` | toutes les implémentations, de la plus prioritaire à la moins prioritaire. |
+| `findAll(X.class)` | toutes les implémentations, de la plus haute à la plus basse priorité. |
 
-**Exemple : une commande `/blesser <joueur> <dégâts>`** qui passe par le service de combat. Le
-service applique les vraies règles du jeu (armure, invulnérabilité, knockback, événements…) au lieu
-de modifier la vie du joueur à la main.
+**Exemple : une commande `/blesser <joueur> <dégâts>`** qui passe par le service de combat. Le service
+applique les vraies règles du jeu (armure, invulnérabilité, recul, événements…) au lieu de modifier
+la vie du joueur à la main, et fabrique les sources de dégâts qu'il comprend.
 
-```java title="BlesserCommande.java"
-public final class BlesserCommande {
+```java title="BlesserCommand.java"
+public final class BlesserCommand {
 
     private final ServiceRegistry services;
 
-    public BlesserCommande(final ServiceRegistry services) {
+    public BlesserCommand(final ServiceRegistry services) {
         this.services = services;
     }
 
     public LiteralArgumentBuilder<CommandSource> create() {
         return Commands.literal("blesser")
                 .requires(source -> source.sender().hasPermission("services.blesser"))
-                .then(Commands.argument("cible", ArgumentTypes.player())
-                        .then(Commands.argument("degats", ArgumentTypes.floatArg(0.5f, 100f))
+                .then(Commands.argument("cible", Arguments.arguments().player())
+                        .then(Commands.argument("degats", FloatArgumentType.floatArg(0.5f, 100f))
                                 .executes(context -> {
-                                    final Player cible = context
-                                            .getArgument("cible", PlayerSelectorArgumentResolver.class)
-                                            .resolve(context.getSource())
-                                            .getFirst();
-                                    final float degats = context.getArgument("degats", Float.class);
+                                    final Player cible = PlayerResolver.player(context, "cible");
+                                    final float degats = FloatArgumentType.getFloat(context, "degats");
 
-                                    // On demande l'implémentation en cours au moment de l'appel.
+                                    // On demande l'implémentation en place au moment de l'appel.
                                     final CombatService combat = services.get(CombatService.class);
 
                                     // Les commandes tournent sur un thread virtuel :
-                                    // on repasse sur le thread de la région qui possède la cible.
+                                    // on passe sur le thread de la région qui possède la cible.
                                     cible.execute(() -> {
-                                        final boolean touche = combat.damage(cible, DamageSource.generic(), degats);
-                                        context.getSource().sender().sendMessage(Component.text(
-                                                touche ? cible.name() + " a pris " + degats + " dégâts."
+                                        final boolean touche = combat.damage(cible, combat.sources().generic(), degats);
+                                        context.getSource().sendMessage(Component.text(
+                                                touche ? cible.name() + " a subi " + degats + " dégâts."
                                                        : "Les dégâts ont été ignorés."));
                                     });
                                     return Command.SINGLE_SUCCESS;
@@ -73,54 +70,50 @@ public final class BlesserCommande {
 }
 ```
 
-Deux habitudes à prendre :
+Deux réflexes à prendre :
 
-- **Demande le service au moment de t'en servir**, plutôt que de le garder dans un champ au
-  démarrage. Si un autre plugin le remplace plus tard, tu utiliseras bien le nouveau.
+- **Demande le service au moment de l'utiliser**, plutôt que de le stocker dans un champ au démarrage.
+  Si un autre plugin le remplace entre-temps, tu utiliseras le nouveau.
 - **Appelle-le depuis le bon thread.** Les services qui touchent au monde ou aux entités, comme
   `CombatService`, ne changent pas de thread pour toi. D'où le `cible.execute(...)`.
 
 ## Remplacer un service
 
-Pour remplacer un service, on enregistre sa propre implémentation, avec le plugin comme
+Pour remplacer un service, enregistre ta propre implémentation, avec ton plugin comme
 **propriétaire** :
 
 ```java
-ctx.services().register(WorldGenerator.class, new GenerateurDamier(), this);
+ctx.services().register(WorldGenerator.class, new DamierGenerator(), this);
 // ou avec une priorité explicite :
-ctx.services().register(WorldGenerator.class, new GenerateurDamier(), this, ServicePriority.HIGH);
+ctx.services().register(WorldGenerator.class, new DamierGenerator(), this, ServicePriority.HIGH);
 ```
 
-Le propriétaire (`this`, ton instance de `Plugin`) permet au serveur de retirer tout seul tes
-implémentations quand le plugin est désactivé.
+Le propriétaire (`this`, l'instance de ton `Plugin`) permet au serveur de retirer tes implémentations
+tout seul quand le plugin est désactivé. `unregister(X.class, implementation)` en retire une plus tôt.
 
 ### Exemple 1 : un générateur de monde
 
-Le serveur génère par défaut un monde plat (16 couches de cobblestone). Ce générateur-ci fait un
-monde plat dont la surface alterne herbe et pierre, un chunk sur deux :
+Par défaut, le serveur génère l'overworld à partir de bruit, comme vanilla (relief, biomes, grottes,
+minerais, arbres…). Ce générateur le remplace par un monde plat dont la surface alterne herbe et
+pierre, un chunk sur deux :
 
-```java title="GenerateurDamier.java"
-public final class GenerateurDamier implements WorldGenerator {
-
-    private static final Key BEDROCK = BlockTypeKeys.BEDROCK.key();
-    private static final Key DIRT = BlockTypeKeys.DIRT.key();
-    private static final Key GRASS = BlockTypeKeys.GRASS_BLOCK.key();
-    private static final Key STONE = BlockTypeKeys.STONE.key();
+```java title="DamierGenerator.java"
+public final class DamierGenerator implements WorldGenerator {
 
     private static final int SURFACE = 64;
 
     @Override
     public void generate(final GeneratedChunk chunk) {
         final boolean herbe = ((chunk.chunkX() + chunk.chunkZ()) & 1) == 0;
-        final Key dessus = herbe ? GRASS : STONE;
 
         for (int x = 0; x < 16; x++) {
             for (int z = 0; z < 16; z++) {
-                chunk.setBlock(x, chunk.minY(), z, BEDROCK);
+                chunk.setBlock(x, chunk.minY(), z, BlockTypeKeys.BEDROCK);
                 for (int y = chunk.minY() + 1; y < SURFACE; y++) {
-                    chunk.setBlock(x, y, z, DIRT);
+                    chunk.setBlock(x, y, z, BlockTypeKeys.DIRT);
                 }
-                chunk.setBlock(x, SURFACE, z, dessus);
+                chunk.setBlock(x, SURFACE, z, herbe ? BlockTypeKeys.GRASS_BLOCK : BlockTypeKeys.STONE);
+                chunk.setBiome(x, SURFACE, z, herbe ? BiomeKeys.PLAINS : BiomeKeys.STONY_PEAKS);
             }
         }
     }
@@ -132,46 +125,51 @@ public final class GenerateurDamier implements WorldGenerator {
 }
 ```
 
-Dans `GeneratedChunk`, X et Z sont **locaux au chunk** (0 à 15) et Y est **absolu**. Les clés de
-tous les blocs vanilla sont générées dans `fr.fidorial.registry.keys.BlockTypeKeys`.
+Dans `GeneratedChunk`, X et Z sont **locaux au chunk** (0 à 15) et Y est **absolu**. Les clés de tous
+les blocs et biomes vanilla sont générées dans `fr.fidorial.registry.keys` (`BlockTypeKeys`,
+`BiomeKeys`…).
 
 <Aside type="caution" title="Enregistre le générateur dans onLoad()">
-	Les mondes sont ouverts entre `onLoad()` et `onEnable()`. Un générateur enregistré dans
-	`onEnable()` arrive trop tard pour le monde principal. Note aussi que les chunks déjà générés ne
+	Les mondes s'ouvrent entre `onLoad()` et `onEnable()`. Un générateur enregistré dans `onEnable()`
+	arrive trop tard pour les premiers chunks de l'overworld. Note aussi que les chunks déjà générés ne
 	changent pas : seuls les nouveaux passent par ton générateur.
 </Aside>
 
-`generate` est appelé **en parallèle sur les threads de génération** : ton générateur doit être
-thread-safe (pas d'état mutable partagé entre deux appels).
+Le service `WorldGenerator` ne pilote que l'**overworld** ; le Nether et l'End gardent leur propre
+génération. `generate` est appelé **en parallèle sur les threads de chunks** : ton générateur doit être
+thread-safe (pas d'état modifiable partagé entre deux appels). S'il lève une exception, le serveur
+logue l'erreur et se rabat sur un chunk plat de pierre taillée.
 
-Pour un monde à part plutôt que de remplacer le générateur de tous les mondes, passe le générateur
-directement à `ctx.server().createWorld(Key.key("monplugin", "damier"), new GenerateurDamier())`.
+Pour un monde à part plutôt que de remplacer le générateur de l'overworld, passe directement le
+générateur à `ctx.server().worlds().create(Key.key("monplugin", "damier"), new DamierGenerator())` :
+voir [Mondes et génération](/fr/guides/worlds/).
 
 ### Exemple 2 : envelopper l'implémentation existante
 
-Souvent, on ne veut pas tout réécrire, seulement changer un détail. On récupère alors
-l'implémentation actuelle **avant** de s'enregistrer, et on lui délègue le reste.
+Souvent, on ne veut pas tout réécrire, juste changer un détail. Récupère l'implémentation en place
+**avant** de t'enregistrer, et délègue-lui le reste.
 
 Ici, tout le monde est remis en survie à la connexion, mais la sauvegarde reste celle du serveur :
 
-```java title="SurvieForcee.java"
-public final class SurvieForcee implements PlayerDataStorage {
+```java title="ForcerSurvie.java"
+public final class ForcerSurvie implements PlayerDataStorage {
 
     private final PlayerDataStorage precedent;
 
-    public SurvieForcee(final PlayerDataStorage precedent) {
+    public ForcerSurvie(final PlayerDataStorage precedent) {
         this.precedent = precedent;
     }
 
     @Override
-    public PlayerData load(final UUID uuid, final PlayerData defaults) throws IOException {
-        final PlayerData data = precedent.load(uuid, defaults);
+    public PlayerData load(final UUID uuid) throws IOException {
+        final PlayerData data = precedent.load(uuid);
         return new PlayerData(
                 GameMode.SURVIVAL,
-                data.respawnWorld(),
+                data.abilities(),
                 data.respawnLocation(),
-                data.world(),
-                data.location());
+                data.lastLocation(),
+                data.experience(),
+                data.seenCredits());
     }
 
     @Override
@@ -186,8 +184,10 @@ public final class SurvieForcee implements PlayerDataStorage {
 }
 ```
 
-`load` est appelé pendant la connexion du joueur, `save` sur un thread à part à sa déconnexion. Les
-deux peuvent faire des I/O, mais doivent supporter d'être appelés depuis plusieurs threads.
+`load` est appelé pendant la connexion du joueur, `save` sur un thread à part quand il se déconnecte
+(ou repasse par la phase de configuration). Les deux peuvent faire de l'I/O, mais doivent supporter
+d'être appelés depuis plusieurs threads. `PlayerData` contient le mode de jeu, les capacités, le point
+de réapparition, la dernière position, l'expérience et si le joueur a vu le générique.
 
 ### Le plugin complet
 
@@ -203,22 +203,22 @@ deux peuvent faire des I/O, mais doivent supporter d'être appelés depuis plusi
 		        this.ctx = ctx;
 
 		        // Le générateur doit être en place AVANT l'ouverture des mondes, donc dans onLoad.
-		        ctx.services().register(WorldGenerator.class, new GenerateurDamier(), this);
+		        ctx.services().register(WorldGenerator.class, new DamierGenerator(), this);
 
-		        // On récupère l'implémentation actuelle avant de se mettre devant elle.
+		        // On récupère l'implémentation en place avant de se mettre devant elle.
 		        final PlayerDataStorage actuel = ctx.services().get(PlayerDataStorage.class);
-		        ctx.services().register(PlayerDataStorage.class, new SurvieForcee(actuel), this, ServicePriority.NORMAL);
+		        ctx.services().register(PlayerDataStorage.class, new ForcerSurvie(actuel), this, ServicePriority.NORMAL);
 		    }
 
 		    @Override
 		    public void onEnable() {
-		        ctx.server().commands().register(ctx.meta(), new BlesserCommande(ctx.services()).create());
+		        ctx.server().commands().register(ctx.meta(), new BlesserCommand(ctx.services()).create());
 		    }
 
 		    @Override
 		    public void onDisable() {
 		        ctx.server().commands().unregisterNamespace(ctx.meta());
-		        // Les services enregistrés avec "this" comme propriétaire sont retirés tout seuls.
+		        // Les services enregistrés avec "this" comme propriétaire sont retirés automatiquement.
 		    }
 		}
 		```
@@ -245,44 +245,61 @@ deux peuvent faire des I/O, mais doivent supporter d'être appelés depuis plusi
 
 ## Quels services le serveur utilise vraiment
 
-Tous les services ne sont pas encore branchés de la même façon. Certains sont **relus par le
-serveur à chaque utilisation** : les remplacer change son comportement. D'autres sont enregistrés
-dans le registre et **utilisables** par les plugins, mais le serveur appelle encore sa propre
-implémentation en direct.
+Tous les services ne sont pas encore branchés de la même façon. Certains sont **relus par le serveur
+chaque fois qu'il en a besoin** : les remplacer change son comportement. D'autres sont enregistrés et
+**utilisables** par les plugins, mais le serveur appelle encore directement sa propre implémentation.
 
 ### Remplaçables
 
 | Service | Rôle | Par défaut |
 | --- | --- | --- |
-| `world.generation.WorldGenerator` | Remplit les nouveaux chunks des mondes créés sans générateur explicite. | aucun : monde plat en cobblestone |
-| `storage.player.PlayerDataStorage` | Mode de jeu, point de réapparition et dernière position des joueurs. | fichiers NBT |
-| `storage.player.PlayerInventoryStorage` | Inventaire des joueurs. | fichiers NBT |
-| `storage.player.PlayerEnderChestStorage` | Ender chest des joueurs. | fichiers NBT |
-| `permission.PermissionResolver` | Décide d'une permission avant les règles par défaut. Utile pour brancher un vrai gestionnaire de permissions. | aucun |
+| `world.generation.WorldGenerator` | Remplit les nouveaux chunks de l'overworld. | aucun enregistré : la génération par bruit du serveur |
+| `storage.player.PlayerDataStorage` | Mode de jeu, capacités, point de réapparition, dernière position, expérience des joueurs. | fichiers NBT dans `world/players/data/` |
+| `storage.player.PlayerInventoryStorage` | Les inventaires des joueurs. | fichiers NBT |
+| `storage.player.PlayerEnderChestStorage` | Les coffres de l'Ender des joueurs. | fichiers NBT |
+| `permission.PermissionResolver` | Décide d'une permission avant les règles par défaut. Utile pour brancher un vrai [gestionnaire de permissions](/fr/guides/permissions/#brancher-un-gestionnaire-de-permissions). | aucun |
+| `world.redstone.RedstoneEngine` | La simulation de la redstone : ordre des mises à jour, résolution des signaux. Voir [Redstone](/fr/guides/redstone/). | le moteur du serveur |
+| `world.farming.FarmingEngine` | Ticks aléatoires, croissance des plantes, ce que font houes, graines et engrais. Voir [Agriculture](/fr/guides/farming/). | le moteur du serveur |
+| `world.portal.PortalEngine` | Ouvrir et fermer les portails, y faire passer les entités. Voir [Portails](/fr/guides/portals/). | le moteur du serveur |
+
+### Remplaçable en partie
+
+`combat.CombatService` est consulté par `LivingEntity.damage(...)` et `kill(...)` : une implémentation
+de plugin reçoit donc les dégâts que les plugins (et les comportements de mobs) infligent par ce biais.
+Les attaques au corps à corps, les explosions, les chutes et les projectiles du serveur passent encore
+par son moteur intégré.
 
 ### Utilisables, mais pas encore remplaçables
 
-Ces services sont enregistrés par le serveur, et `get(...)` te renvoie bien l'implémentation du
-serveur. Mais si tu enregistres la tienne, **le serveur continuera d'utiliser la sienne** pour
-l'instant :
+Ces services sont enregistrés par le serveur, et `get(...)` renvoie bien l'implémentation du serveur.
+Mais si tu enregistres la tienne, **le serveur continuera d'utiliser la sienne** pour l'instant :
 
-`combat.CombatService`, `world.weather.WeatherManager`, `world.fluid.FluidManager`,
-`permission.PermissionRegistry`, `command.CommandRegistry`, `entity.OfflinePlayers`,
+`world.generation.NoiseTerrains`, `world.weather.WeatherManager`, `world.fluid.FluidManager`,
+`permission.PermissionRegistry`, `command.CommandRegistry`, `entity.player.OfflinePlayerManager`,
 `moderation.BanManager`, `moderation.WhitelistManager`, `entity.mob.MobRegistry`,
 `world.structure.StructureManager`, `gamerule.GameRules`.
 
-La plupart sont aussi accessibles directement depuis le serveur : `server().bans()`,
-`server().whitelist()`, `server().permissions()`, `server().commands()`, `server().mobs()`,
-`server().structures()`, `server().gameRules()`… Pour la météo d'un monde précis, préfère
-`world.weather()`.
+La plupart sont aussi accessibles directement depuis le serveur : `server().players().bans()`,
+`server().players().whitelist()`, `server().players().offline()`, `server().commands()`,
+`server().registries().permissions()`, `server().registries().mobs()`,
+`server().worlds().structures()`, `server().worlds().gameRules()`… Pour la météo d'un monde précis,
+préfère `world.weather()`.
 
-## Et mes propres services ?
+`NoiseTerrains` permet à un plugin d'interroger le relief façon vanilla sans rien générer : voir
+[Mondes et génération](/fr/guides/worlds/#interroger-le-relief).
 
-Rien n'empêche d'enregistrer une interface à toi dans le registre, et de la récupérer ailleurs dans
-**ton** plugin.
+## Tes propres services
 
-<Aside type="caution" title="Pas encore entre plugins">
-	Chaque plugin a son propre classloader et ne voit pas les classes des autres plugins, même s'il
-	les déclare dans `depends`. Un service dont l'interface vit dans le plugin A ne peut donc pas
-	être utilisé par le plugin B pour l'instant. Seules les interfaces de l'API sont partagées.
-</Aside>
+Rien ne t'empêche d'enregistrer une interface à toi dans le registre. Comme un plugin voit les classes
+des plugins listés dans son [`depends`](/fr/reference/fidorial-json/#dépendances), un service dont
+l'interface vit dans le plugin A peut être utilisé par tous les plugins qui dépendent de A :
+
+```java
+// Dans le plugin A, à qui appartient l'interface Economie :
+ctx.services().register(Economie.class, new EconomieSimple(), this);
+
+// Dans le plugin B, dont le fidorial.json liste "a" dans depends :
+ctx.services().find(Economie.class).ifPresent(economie -> economie.crediter(player.uuid(), 10));
+```
+
+Les plugins qui ne dépendent pas de A ne voient pas `Economie` : ils ne peuvent donc pas la demander.

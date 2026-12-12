@@ -16,12 +16,12 @@ vanilla (son `networkType`), pendant que le serveur lui donne ses propres stats 
 cerveau. Ici, un taureau qui a l'apparence d'une vache :
 
 ```java
-public static final Key TAUREAU = Key.key("monplugin", "taureau");
+public static final TypedKey<EntityType> TAUREAU = TypedKey.withRegistry(RegistryKey.ENTITY_TYPE, "monplugin:taureau");
 
 @Override
 public void onLoad(final PluginContext ctx) {
     ctx.server().registries().mobs().register(
-            MobDefinition.builder(TAUREAU, Key.key("cow"))
+            MobDefinition.builder(TAUREAU, EntityTypeKeys.COW)
                     .maxHealth(24f)                   // en demi-cœurs
                     .movementSpeed(0.28)              // en blocs par tick
                     .size(0.95, 1.45)                 // hitbox, en blocs
@@ -98,10 +98,28 @@ vanilla compris :
 
 ```java
 // Toutes les nouvelles vaches chargent les joueurs.
-ctx.server().registries().mobs().attach(Key.key("cow"), TaureauBehaviour::new, this);
+ctx.server().registries().mobs().attach(EntityTypeKeys.COW, TaureauBehaviour::new, this);
 ```
 
 `mob.behaviour(TaureauBehaviour.class)` retrouve ton comportement sur un mob donné.
+
+### Les mobs intégrés
+
+Les mobs livrés avec le serveur ont leurs propres interfaces dans `fr.fidorial.entity.mob.creature`
+(`Chicken`, `Cow`, `Mooshroom`, `Pig`, `Sheep`), `fr.fidorial.entity.mob.monster` (`Creeper`,
+`Zombie`, `Husk`, `Drowned`, `Frostbite`, `Enderman`, `Spider`, `Slime`, `MagmaCube`, `SulfurCube`…)
+et `fr.fidorial.entity.mob.ambient` (`Bat`) :
+
+```java
+if (mob instanceof final Creeper creeper) {
+    creeper.setPowered(true);
+    creeper.setFuseTicks(60);
+}
+```
+
+Ce qu'ils font au monde est annoncé par les [événements de mobs](/fr/guides/events/#mobs)
+(`MobTargetEvent`, `MobExplodeEvent`, `MobChangeBlockEvent`…), et peut être restreint monde par monde
+dans la section `mobs` de la [configuration des mondes](/fr/reference/configuration/#mobs).
 
 ## Les objectifs
 
@@ -140,20 +158,24 @@ s'arrête dès que `shouldContinue()` renvoie `false`.
 
 		    @Override
 		    public boolean shouldContinue() {
-		        final Player cible = mob.target();
+		        final LivingEntity cible = mob.target();
 		        return cible != null && cible.isAlive() && !mob.isDead()
 		                && mob.distanceSqTo(cible) < mob.followRange() * mob.followRange();
 		    }
 
 		    @Override
 		    public void tick() {
-		        final Player cible = mob.target();
+		        final LivingEntity cible = mob.target();
+		        if (cible == null) {
+		            return;
+		        }
 		        mob.lookAt(cible);
 		        if (++ticks % 10 == 1) {   // pas besoin de recalculer le chemin à chaque tick
 		            mob.navigateTo(cible.location(), mob.movementSpeed() * 1.5);
 		        }
 		        if (mob.distanceSqTo(cible) < 2.0) {
-		            cible.damage(DamageSource.mobAttack(mob), mob.attackDamage());
+		            final CombatService combat = mob.server().services().get(CombatService.class);
+		            cible.damage(combat.sources().mobAttack(mob), mob.attackDamage());
 		        }
 		    }
 
@@ -251,7 +273,7 @@ la place.
 
 ```java
 public static final TypedKey<MobEffect> SAIGNEMENT =
-        TypedKey.create(RegistryKey.MOB_EFFECT, Key.key("monplugin", "saignement"));
+        TypedKey.withRegistry(RegistryKey.MOB_EFFECT, "monplugin:saignement");
 
 @Override
 public void onLoad(final PluginContext ctx) {
@@ -270,7 +292,8 @@ final class SaignementBehaviour implements MobEffectBehaviour {
     @Override
     public void onTick(final LivingEntity entity, final MobEffectInstance effect) {
         if (effect.duration() % 40 == 0) {   // toutes les 2 secondes
-            entity.damage(DamageSource.generic(), 1f + effect.amplifier());
+            final CombatService combat = entity.server().services().get(CombatService.class);
+            entity.damage(combat.sources().generic(), 1f + effect.amplifier());
         }
     }
 }

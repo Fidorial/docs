@@ -1,0 +1,121 @@
+---
+title: Redstone
+description: Suivre et annuler ce que fait la redstone, donner un comportement de redstone à des blocs, lire les signaux, et remplacer le moteur de redstone.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Fidorial simule lui-même la redstone, dans l'ordre de mise à jour de vanilla : poudre, torches,
+répéteurs, comparateurs, observateurs, leviers, boutons, lampes, portes, pistons (blocs de slime et de
+miel, quasi-connectivité), distributeurs et droppers… Un plugin peut s'y brancher à trois niveaux :
+
+- **suivre ou annuler** ce qui se passe, avec les événements de redstone ;
+- donner à un type de bloc son propre **comportement** ;
+- remplacer le **moteur** qui transporte les signaux.
+
+## Les événements de redstone
+
+Chaque événement de redstone est un `RedstoneEvent` (`world()`, `position()`, `block()`), publié sur le
+thread de la région qui possède le bloc, **avant** le changement, et construit seulement si un
+listener y est abonné.
+
+| Événement | Publié quand… |
+| --- | --- |
+| `RedstoneDustPowerEvent` | de la poudre va changer la puissance qu'elle porte. |
+| `RedstoneOutputEvent` | un composant va changer le signal qu'il émet : `oldSignal()`, `newSignal()`, `turningOn()`, `turningOff()`. |
+| `RedstoneInputEvent` | un bloc qui écoute la redstone (lampe, porte, piston…) va réagir : `powered()`. |
+| `RedstoneUpdateEvent` | un bloc de redstone apprend qu'un de ses voisins a changé. |
+| `PistonExtendEvent`, `PistonRetractEvent` | un piston va bouger : `direction()`, `sticky()`, `movedBlocks()`, `brokenBlocks()`. |
+
+Tous sont annulables :
+
+```java
+// Aucun piston ne peut pousser plus de six blocs.
+ctx.events().subscribe(PistonExtendEvent.class, event -> {
+    if (event.movedBlocks().size() > 6) {
+        event.setCancelled(true);
+    }
+});
+
+ctx.events().subscribe(RedstoneOutputEvent.class, event -> {
+    if (event.turningOn() && event.block().key().equals(BlockTypeKeys.LEVER)) {
+        ctx.logger().info("Levier activé en {}", event.position());
+    }
+});
+```
+
+`BlockDispenseEvent` (un distributeur ou un dropper qui va agir) est rangé avec les événements de
+blocs.
+
+## Les comportements
+
+La redstone n'est pas une propriété de tous les blocs : la pierre n'émet rien, un levier si, une lampe
+ne fait qu'écouter. Le côté redstone d'un type de bloc est un `RedstoneBehaviour`, attaché dans le
+`RedstoneRegistry`. Un type de bloc qui n'en a pas est inerte, sauf qu'il peut **conduire** la
+puissance : la conduction vient de la forme du bloc, pas d'un comportement.
+
+```java
+// Les blocs d'or deviennent des sources de puissance, comme les blocs de redstone.
+ctx.server().registries().redstone().attach(BlockTypeKeys.GOLD_BLOCK, new RedstoneBehaviour() {
+    @Override
+    public boolean isSignalSource(final BlockData state) {
+        return true;
+    }
+
+    @Override
+    public int signal(final SignalGetter world, final BlockPosition position, final BlockData state,
+                      final BlockFace direction) {
+        return 15;
+    }
+}, this);
+```
+
+`attach` prend la place du comportement en vigueur, vanilla compris ; celui-ci revient quand ton plugin
+est désactivé (ou avec `detach`). Les méthodes de `RedstoneBehaviour`, toutes facultatives :
+
+| Méthode | Rôle |
+| --- | --- |
+| `isSignalSource(state)`, `signal(...)`, `directSignal(...)` | Le bloc émet-il de la puissance, et combien vers chaque face (puissance faible et forte). |
+| `hasAnalogOutput(state)`, `analogOutput(...)` | Ce qu'un comparateur lit dans le bloc. |
+| `onPlace(...)`, `onRemoved(...)` | Le bloc a été posé ou retiré. |
+| `updateIndirectNeighborShapes(...)` | Mettre à jour la forme des blocs autour, comme le fait la poudre. |
+| `tick(world, position, state)` | Un tick que le bloc s'est planifié avec `world.scheduleTick(...)`. |
+
+Elles tournent sur le thread de la région qui possède le bloc. À travers le `RedstoneWorld` qu'il
+reçoit, un comportement change des blocs (`setBlock`), prévient ses voisins (`updateNeighbors`,
+`neighborChanged`), planifie des ticks et des événements de bloc.
+
+## Lire les signaux
+
+Le moteur donne une vue redstone de chaque monde chargé, lisible depuis n'importe quel thread :
+
+```java
+final RedstoneWorld redstone = ctx.services().get(RedstoneEngine.class).world(world);
+redstone.bestNeighborSignal(pos);   // la puissance la plus forte qui arrive au bloc
+redstone.hasNeighborSignal(pos);
+redstone.signal(pos, BlockFace.NORTH);
+redstone.analogOutput(pos, BlockFace.NORTH);
+```
+
+Les ticks planifiés appartiennent au monde, quel que soit le moteur : `world.ticks()` planifie des
+ticks de blocs et de fluides, dans l'ordre et la priorité de vanilla (`TickPriority`).
+
+## L'implémentation de la poudre
+
+La façon dont la poudre de redstone calcule sa puissance se règle par monde, dans la
+[configuration des mondes](/fr/reference/configuration/#redstone) : `vanilla`, ou
+[Alternate Current](https://github.com/SpaceWalkerRS/alternate-current) de Space Walker, qui met à jour
+tout un réseau d'un coup et lag bien moins. Les événements ci-dessus sont publiés dans les deux cas.
+
+## Remplacer le moteur
+
+La simulation elle-même, l'ordre dans lequel les mises à jour se propagent et la résolution des
+signaux, c'est le [service](/fr/guides/services/#remplaçables) `RedstoneEngine`. Le serveur le consulte
+chaque fois qu'il en a besoin : un plugin peut le remplacer, ou envelopper celui du serveur (récupéré
+avec `services().get(...)` avant de s'enregistrer) pour changer un détail, sans toucher aux
+comportements.
+
+<Aside type="caution">
+	Un moteur à toi prend en charge toute la redstone du serveur. Préfère les événements et les
+	comportements quand ils suffisent.
+</Aside>

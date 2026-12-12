@@ -1,0 +1,130 @@
+---
+title: Chat and server list
+description: Decorate messages with chat types, translate your texts into each player's language, and change how the server appears in the multiplayer list.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+## The chat
+
+Players' messages go through [`PlayerChatEvent`](/guides/events/#changing-an-event) (or
+`PlayerSignedChatEvent` for those the client signed) before they are broadcast: cancel it, or change
+the message. `network.enforce-secure-chat` decides whether unsigned messages are accepted.
+
+A signed message can be deleted from every client afterwards, as vanilla moderation tools do:
+
+```java
+ctx.events().subscribe(PlayerSignedChatEvent.class, event -> {
+    final SignedMessage.Signature signature = event.signedMessage().signature();
+    if (signature != null && looksLikeSpam(event.message())) {
+        ctx.server().deleteMessage(signature);
+    }
+});
+```
+
+## Chat types
+
+A **chat type** is how the client decorates a message: `<Steve> hello` for the chat, `* Steve waves`
+for `/me`… Add your own to the `chat_type` [registry](/guides/registries/), in `onLoad()`:
+
+```java
+public static final ChatTypeDefinition ANNOUNCEMENT = ChatTypeDefinition
+        .builder(TypedKey.withRegistry(RegistryKey.CHAT_TYPE, "myplugin:announcement"))
+        .chat(ChatTypeDecoration.builder("[!] %s")
+                .parameters("content")
+                .style(Style.style(NamedTextColor.GOLD, TextDecoration.BOLD))
+                .build())
+        .narration(ChatTypeDecoration.builder("Announcement from %s: %s")
+                .parameters("sender", "content")
+                .build())
+        .build();
+
+@Override
+public void onLoad(final PluginContext ctx) {
+    ctx.server().registries().writable(RegistryKey.CHAT_TYPE).register(ANNOUNCEMENT.typedKey(), ANNOUNCEMENT, this);
+}
+```
+
+The decoration is a translation key (or a plain format) whose `%s` are filled, in order, with the
+`parameters`: `sender`, `target` and `content`. Bind the type to a sender, then send messages with it:
+
+```java
+final ChatType.Bound bound = ANNOUNCEMENT.bind(Component.text("Server"));
+ctx.server().players().online().forEach(viewer ->
+        viewer.sendMessage(Component.text("The event starts in 5 minutes!"), bound));
+```
+
+`bind(sender, target)` fills the `target` parameter, for whispers.
+
+## Translations
+
+Translatable components (`Component.translatable("key", arguments…)`) are translated by the server
+into the language of each player, through Adventure's `GlobalTranslator`. The server's own texts
+come in English (`en_us`) and French (`fr_fr`); `server().translationSource()` is their source, which
+you can remove from the global translator to replace them.
+
+Add yours with a translation store. A `MiniMessageTranslationStore` reads [MiniMessage](https://docs.advntr.dev/minimessage/)
+strings, with `<arg:0>`, `<arg:1>`… for the arguments:
+
+```json title="src/main/resources/languages/en_us.json"
+{
+  "myplugin.welcome": "<gold>Welcome, <arg:0>!</gold>"
+}
+```
+
+```java
+private static final MiniMessageTranslationStore STORE =
+        MiniMessageTranslationStore.create(Key.key("myplugin", "translations"));
+
+@Override
+public void onEnable() {
+    for (final Map.Entry<Locale, String> language : Map.of(
+            Locale.US, "languages/en_us.json",
+            Locale.FRANCE, "languages/fr_fr.json").entrySet()) {
+        try (final InputStream in = ctx.resource(language.getValue())) {
+            if (in == null) continue;
+            try (final Reader reader = new InputStreamReader(in, StandardCharsets.UTF_8)) {
+                final Map<String, String> entries =
+                        new Gson().fromJson(reader, new TypeToken<Map<String, String>>() { }.getType());
+                STORE.registerAll(language.getKey(), entries);
+            }
+        } catch (final IOException e) {
+            ctx.logger().warn("Could not read {}", language.getValue(), e);
+        }
+    }
+    GlobalTranslator.translator().addSource(STORE);
+}
+
+@Override
+public void onDisable() {
+    GlobalTranslator.translator().removeSource(STORE);   // not removed for you
+}
+```
+
+```java
+player.sendMessage(Component.translatable("myplugin.welcome", Component.text(player.name())));
+```
+
+The console is translated too, in the language of the machine.
+
+## The server list
+
+The description (MOTD), the favicon and the player limit start from the
+[`status`](/reference/configuration/#status) section of the configuration. Change them at runtime
+with `server().listing()`, for every ping that follows:
+
+```java
+final ServerListing listing = ctx.server().listing();
+listing.description(Component.text("Season 3 is live", NamedTextColor.LIGHT_PURPLE));
+listing.maxPlayers(200);
+listing.favicon(Favicon.read(ctx.dataFolder().resolve("icon.png")));   // a 64×64 PNG
+```
+
+To answer each ping differently (per address, with a fake player list…), listen to
+[`ServerStatusRequestEvent`](/guides/events/#customising-the-server-list) and replace its status.
+
+<Aside type="note">
+	The version name shown in the list, and the protocol number clients compare to theirs, are part of
+	the status too: `event.status().toBuilder().version(...)`. Change the protocol number only if you
+	know why.
+</Aside>

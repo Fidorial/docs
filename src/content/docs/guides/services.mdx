@@ -6,8 +6,8 @@ description: Call the server's services, replace their implementation, and know 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 
 A **service** is a Java interface behind which the server keeps part of its behaviour: generating
-a world, saving players, resolving permissions… The service registry maps each interface to one or
-more implementations.
+a world, saving players, resolving permissions, running redstone… The service registry maps each
+interface to one or more implementations.
 
 This is what lets a plugin act like a mod: instead of patching the server, it provides its own
 implementation, and the server uses it in place of its own.
@@ -34,7 +34,7 @@ object).
 
 **Example: a `/hurt <player> <damage>` command** that goes through the combat service. The service
 applies the real game rules (armour, invulnerability, knockback, events…) instead of changing the
-player's health by hand.
+player's health by hand, and builds the damage sources it understands.
 
 ```java title="HurtCommand.java"
 public final class HurtCommand {
@@ -48,14 +48,11 @@ public final class HurtCommand {
     public LiteralArgumentBuilder<CommandSource> create() {
         return Commands.literal("hurt")
                 .requires(source -> source.sender().hasPermission("services.hurt"))
-                .then(Commands.argument("target", ArgumentTypes.player())
-                        .then(Commands.argument("damage", ArgumentTypes.floatArg(0.5f, 100f))
+                .then(Commands.argument("target", Arguments.arguments().player())
+                        .then(Commands.argument("damage", FloatArgumentType.floatArg(0.5f, 100f))
                                 .executes(context -> {
-                                    final Player target = context
-                                            .getArgument("target", PlayerSelectorArgumentResolver.class)
-                                            .resolve(context.getSource())
-                                            .getFirst();
-                                    final float damage = context.getArgument("damage", Float.class);
+                                    final Player target = PlayerResolver.player(context, "target");
+                                    final float damage = FloatArgumentType.getFloat(context, "damage");
 
                                     // Ask for the current implementation at the time of the call.
                                     final CombatService combat = services.get(CombatService.class);
@@ -63,8 +60,8 @@ public final class HurtCommand {
                                     // Commands run on a virtual thread:
                                     // hop onto the thread of the region that owns the target.
                                     target.execute(() -> {
-                                        final boolean hit = combat.damage(target, DamageSource.generic(), damage);
-                                        context.getSource().sender().sendMessage(Component.text(
+                                        final boolean hit = combat.damage(target, combat.sources().generic(), damage);
+                                        context.getSource().sendMessage(Component.text(
                                                 hit ? target.name() + " took " + damage + " damage."
                                                     : "The damage was ignored."));
                                     });
@@ -92,35 +89,31 @@ ctx.services().register(WorldGenerator.class, new CheckerboardGenerator(), this,
 ```
 
 The owner (`this`, your `Plugin` instance) lets the server remove your implementations on its own
-when the plugin is disabled.
+when the plugin is disabled. `unregister(X.class, implementation)` removes one earlier.
 
 ### Example 1: a world generator
 
-By default the server generates a flat world (16 layers of cobblestone). This generator makes a
-flat world whose surface alternates between grass and stone, one chunk out of two:
+By default the server generates the overworld from noise, like vanilla (terrain, biomes, caves,
+ores, trees…). This generator replaces it with a flat world whose surface alternates between grass
+and stone, one chunk out of two:
 
 ```java title="CheckerboardGenerator.java"
 public final class CheckerboardGenerator implements WorldGenerator {
-
-    private static final Key BEDROCK = BlockTypeKeys.BEDROCK.key();
-    private static final Key DIRT = BlockTypeKeys.DIRT.key();
-    private static final Key GRASS = BlockTypeKeys.GRASS_BLOCK.key();
-    private static final Key STONE = BlockTypeKeys.STONE.key();
 
     private static final int SURFACE = 64;
 
     @Override
     public void generate(final GeneratedChunk chunk) {
         final boolean grass = ((chunk.chunkX() + chunk.chunkZ()) & 1) == 0;
-        final Key top = grass ? GRASS : STONE;
 
         for (int x = 0; x < 16; x++) {
             for (int z = 0; z < 16; z++) {
-                chunk.setBlock(x, chunk.minY(), z, BEDROCK);
+                chunk.setBlock(x, chunk.minY(), z, BlockTypeKeys.BEDROCK);
                 for (int y = chunk.minY() + 1; y < SURFACE; y++) {
-                    chunk.setBlock(x, y, z, DIRT);
+                    chunk.setBlock(x, y, z, BlockTypeKeys.DIRT);
                 }
-                chunk.setBlock(x, SURFACE, z, top);
+                chunk.setBlock(x, SURFACE, z, grass ? BlockTypeKeys.GRASS_BLOCK : BlockTypeKeys.STONE);
+                chunk.setBiome(x, SURFACE, z, grass ? BiomeKeys.PLAINS : BiomeKeys.STONY_PEAKS);
             }
         }
     }
@@ -133,19 +126,23 @@ public final class CheckerboardGenerator implements WorldGenerator {
 ```
 
 In `GeneratedChunk`, X and Z are **local to the chunk** (0 to 15) and Y is **absolute**. The keys
-of every vanilla block are generated in `fr.fidorial.registry.keys.BlockTypeKeys`.
+of every vanilla block and biome are generated in `fr.fidorial.registry.keys` (`BlockTypeKeys`,
+`BiomeKeys`…).
 
 <Aside type="caution" title="Register the generator in onLoad()">
 	Worlds are opened between `onLoad()` and `onEnable()`. A generator registered in `onEnable()` comes
-	too late for the main world. Also note that chunks already generated do not change: only new ones
-	go through your generator.
+	too late for the first chunks of the overworld. Also note that chunks already generated do not
+	change: only new ones go through your generator.
 </Aside>
 
-`generate` is called **in parallel on the generation threads**: your generator must be thread-safe
-(no mutable state shared between two calls).
+The `WorldGenerator` service only drives the **overworld**; the Nether and the End keep their own
+generation. `generate` is called **in parallel on the chunk worker threads**: your generator must be
+thread-safe (no mutable state shared between two calls). If it throws, the server logs the error
+and falls back to a flat cobblestone chunk.
 
-To get a separate world rather than replacing the generator of every world, pass the generator
-directly to `ctx.server().createWorld(Key.key("myplugin", "checkerboard"), new CheckerboardGenerator())`.
+To get a separate world rather than replacing the overworld's generator, pass the generator
+directly to `ctx.server().worlds().create(Key.key("myplugin", "checkerboard"), new CheckerboardGenerator())`:
+see [Worlds and generation](/guides/worlds/).
 
 ### Example 2: wrapping the existing implementation
 
@@ -164,14 +161,15 @@ public final class ForceSurvival implements PlayerDataStorage {
     }
 
     @Override
-    public PlayerData load(final UUID uuid, final PlayerData defaults) throws IOException {
-        final PlayerData data = previous.load(uuid, defaults);
+    public PlayerData load(final UUID uuid) throws IOException {
+        final PlayerData data = previous.load(uuid);
         return new PlayerData(
                 GameMode.SURVIVAL,
-                data.respawnWorld(),
+                data.abilities(),
                 data.respawnLocation(),
-                data.world(),
-                data.location());
+                data.lastLocation(),
+                data.experience(),
+                data.seenCredits());
     }
 
     @Override
@@ -186,8 +184,10 @@ public final class ForceSurvival implements PlayerDataStorage {
 }
 ```
 
-`load` is called while the player is logging in, `save` on a separate thread when they disconnect.
-Both may do I/O, but must cope with being called from several threads.
+`load` is called while the player is logging in, `save` on a separate thread when they disconnect
+(or go back to the configuration phase). Both may do I/O, but must cope with being called from
+several threads. `PlayerData` holds the game mode, the abilities, the respawn point, the last
+position, the experience and whether the player saw the credits.
 
 ### The complete plugin
 
@@ -253,34 +253,52 @@ plugins, but the server still calls its own implementation directly.
 
 | Service | Purpose | Default |
 | --- | --- | --- |
-| `world.generation.WorldGenerator` | Fills new chunks of worlds created without an explicit generator. | none: flat cobblestone world |
-| `storage.player.PlayerDataStorage` | Game mode, respawn point and last position of players. | NBT files |
+| `world.generation.WorldGenerator` | Fills new chunks of the overworld. | none registered: the server's noise generation |
+| `storage.player.PlayerDataStorage` | Game mode, abilities, respawn point, last position, experience of players. | NBT files in `world/players/data/` |
 | `storage.player.PlayerInventoryStorage` | Player inventories. | NBT files |
 | `storage.player.PlayerEnderChestStorage` | Player ender chests. | NBT files |
-| `permission.PermissionResolver` | Decides a permission before the default rules. Useful to plug in a real permission manager. | none |
+| `permission.PermissionResolver` | Decides a permission before the default rules. Useful to plug in a real [permission manager](/guides/permissions/#plugging-in-a-permission-manager). | none |
+| `world.redstone.RedstoneEngine` | The redstone simulation: update order, how signals are resolved. See [Redstone](/guides/redstone/). | the server's engine |
+| `world.farming.FarmingEngine` | Random ticks, plant growth, what hoes, seeds and fertilizers do. See [Farming](/guides/farming/). | the server's engine |
+| `world.portal.PortalEngine` | Opening and closing portals, sending entities through them. See [Portals](/guides/portals/). | the server's engine |
+
+### Partly replaceable
+
+`combat.CombatService` is looked up by `LivingEntity.damage(...)` and `kill(...)`, so a plugin
+implementation receives the damage that plugins (and mob behaviours) deal through them. The server's
+own melee attacks, explosions, falls and projectiles still go through its built-in engine.
 
 ### Usable, but not replaceable yet
 
 These services are registered by the server, and `get(...)` does return the server's
 implementation. But if you register your own, **the server will keep using its own** for now:
 
-`combat.CombatService`, `world.weather.WeatherManager`, `world.fluid.FluidManager`,
-`permission.PermissionRegistry`, `command.CommandRegistry`, `entity.OfflinePlayers`,
+`world.generation.NoiseTerrains`, `world.weather.WeatherManager`, `world.fluid.FluidManager`,
+`permission.PermissionRegistry`, `command.CommandRegistry`, `entity.player.OfflinePlayerManager`,
 `moderation.BanManager`, `moderation.WhitelistManager`, `entity.mob.MobRegistry`,
 `world.structure.StructureManager`, `gamerule.GameRules`.
 
-Most of them are also reachable directly from the server: `server().bans()`,
-`server().whitelist()`, `server().permissions()`, `server().commands()`, `server().mobs()`,
-`server().structures()`, `server().gameRules()`… For the weather of a specific world, prefer
-`world.weather()`.
+Most of them are also reachable directly from the server: `server().players().bans()`,
+`server().players().whitelist()`, `server().players().offline()`, `server().commands()`,
+`server().registries().permissions()`, `server().registries().mobs()`,
+`server().worlds().structures()`, `server().worlds().gameRules()`… For the weather of a specific world,
+prefer `world.weather()`.
 
-## What about my own services?
+`NoiseTerrains` is how a plugin queries the vanilla-like terrain without generating anything:
+see [Worlds and generation](/guides/worlds/#querying-the-terrain).
 
-Nothing stops you from registering an interface of your own in the registry, and fetching it
-elsewhere in **your** plugin.
+## Your own services
 
-<Aside type="caution" title="Not across plugins yet">
-	Each plugin has its own class loader and cannot see other plugins' classes, even ones listed in
-	`depends`. So a service whose interface lives in plugin A cannot be used by plugin B for now. Only
-	API interfaces are shared.
-</Aside>
+Nothing stops you from registering an interface of your own in the registry. Since a plugin sees the
+classes of the plugins listed in its [`depends`](/reference/fidorial-json/#dependencies), a service
+whose interface lives in plugin A can be used by every plugin that depends on A:
+
+```java
+// In plugin A, which owns the interface Economy:
+ctx.services().register(Economy.class, new SimpleEconomy(), this);
+
+// In plugin B, whose fidorial.json lists "a" in depends:
+ctx.services().find(Economy.class).ifPresent(economy -> economy.deposit(player.uuid(), 10));
+```
+
+Plugins that do not depend on A cannot see `Economy`, so they cannot ask for it.

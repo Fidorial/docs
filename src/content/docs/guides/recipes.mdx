@@ -1,0 +1,111 @@
+---
+title: Recipes
+description: Add shaped, shapeless and transmute crafting recipes, ask for several items in one slot, remove vanilla recipes and follow crafts.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Recipes live in `ctx.server().registries().recipes()`. The server loads the vanilla crafting recipes
+at startup; plugins add their own, replace or remove vanilla ones, and follow what players craft.
+
+Unlike vanilla, where a grid slot always takes one item, an **`Ingredient`** can ask for several of
+the same item in a single slot.
+
+## Shaped recipes
+
+The ingredients must sit in a given layout, anywhere in the grid:
+
+```java
+final RecipeRegistry recipes = ctx.server().registries().recipes();
+
+recipes.register(ShapedRecipe.builder(Key.key("myplugin", "compressed_pickaxe"))
+        .pattern("DDD", " S ", " S ")
+        .define('D', Ingredient.of(ItemKeys.DIAMOND_BLOCK).withCount(16))   // 16 blocks per slot
+        .define('S', Ingredient.of(ItemKeys.STICK))
+        .result(ItemStack.builder(ItemKeys.NETHERITE_PICKAXE)
+                .set(DataComponentTypes.CUSTOM_NAME, Component.text("Compressed pickaxe", NamedTextColor.AQUA))
+                .build())
+        .category(CraftingCategory.EQUIPMENT)
+        .build(), this);
+```
+
+A pattern is at most 3×3: a recipe of 2×2 or smaller also works in the inventory grid. `mirrored(true)`
+accepts the pattern flipped left to right, and `group(...)` gathers recipes in the recipe book.
+
+## Shapeless recipes
+
+The ingredients may sit anywhere, in any order:
+
+```java
+recipes.register(ShapelessRecipe.builder(Key.key("myplugin", "gold_pack"))
+        .ingredient(Ingredient.of(ItemKeys.GOLD_INGOT).withCount(32))
+        .ingredient(Ingredient.of(ItemKeys.PAPER))
+        .result(ItemStack.of(ItemKeys.GOLD_BLOCK, 3))
+        .build(), this);
+
+recipes.register(ShapelessRecipe.builder(Key.key("myplugin", "planks_to_sticks"))
+        .ingredient(Ingredient.tag(ItemTagKeys.PLANKS), 2)    // two slots of any planks
+        .result(ItemStack.of(ItemKeys.STICK, 8))
+        .build(), this);
+```
+
+## Transmute recipes
+
+A transmute recipe turns one item into another **while keeping its components**, like dyeing a
+shulker box:
+
+```java
+recipes.register(TransmuteRecipe.builder(Key.key("myplugin", "repaint_shulker"))
+        .input(Ingredient.tag(ItemTagKeys.SHULKER_BOXES))
+        .material(Ingredient.of(ItemKeys.PINK_DYE))
+        .result(ItemStack.of(ItemKeys.PINK_SHULKER_BOX))
+        .build(), this);
+```
+
+`materialCount(min, max)` accepts several materials, and `keepInputItem(count)` keeps the item of the
+input instead of changing it.
+
+## Ingredients
+
+| Factory | Accepts |
+| --- | --- |
+| `Ingredient.of(items…)` | one of these items. |
+| `Ingredient.tag(tag)` | any item of a tag (`ItemTagKeys`). |
+| `Ingredient.exact(stack)` | only stacks of the same item **with the same components**: the way to ask for a custom item, a renamed one… |
+| `Ingredient.matching(predicate)` | whatever the predicate accepts. |
+
+`withCount(n)` asks for `n` items in the slot; one craft takes them all.
+
+For logic none of these cover, implement `CraftingRecipe` yourself: its `match(input, tags)` looks at
+the grid and returns what it makes, or `null`.
+
+## Removing and finding recipes
+
+```java
+recipes.unregister(Key.key("minecraft", "tnt"));     // a vanilla recipe included
+recipes.recipe(Key.key("minecraft", "torch"));       // Optional<Recipe>
+recipes.isVanilla(Key.key("minecraft", "torch"));
+recipes.matchCrafting(input);                        // what a grid makes, like a crafting table
+```
+
+Recipes registered with your plugin as their owner are removed when it is disabled.
+
+## Following crafts
+
+| Event | Cancellable | When |
+| --- | :---: | --- |
+| `PlayerPrepareCraftEvent` | | The grid of a player changes, once the server looked for a recipe. `setResult(...)` changes what the result slot shows. |
+| `PlayerCraftItemEvent` | ✔ | The player takes the result, before the ingredients are taken from the grid. |
+
+```java
+ctx.events().subscribe(PlayerCraftItemEvent.class, event -> {
+    if (event.result().id().equals(ItemKeys.NETHERITE_PICKAXE)
+            && !event.player().hasPermission("myplugin.craft.pickaxe")) {
+        event.setCancelled(true);
+    }
+});
+```
+
+<Aside type="note">
+	Both events are posted on the thread of the player's region.
+</Aside>

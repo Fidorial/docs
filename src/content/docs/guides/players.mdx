@@ -23,9 +23,10 @@ players.get(uuid);                // Optional
 
 <Aside type="caution" title="Do not keep Player objects">
 	A `Player` is only guaranteed valid during the call that handed it to you (an event, a command…).
-	When a player goes back to the configuration phase (`player.enterConfigurationPhase()`), the server
-	drops the object and creates a new one. Store the **UUID**, and fetch the player again with
-	`players().get(uuid)` when you need it.
+	When a player goes back to the configuration phase (`player.enterConfigurationPhase()`, a new
+	world created, a registry changed while players are connected), the server removes the object and
+	creates a new one, posting `PlayerQuitEvent` then `PlayerJoinEvent` again. Store the **UUID**, and
+	fetch the player again with `players().get(uuid)` when you need it.
 </Aside>
 
 ## Talking to players
@@ -52,6 +53,9 @@ component:
 player.sendMessage(MiniMessage.miniMessage().deserialize("<rainbow>Fidorial</rainbow> says hi"));
 ```
 
+Translatable components are translated into each player's language: see
+[Chat and server list](/guides/chat/#translations).
+
 ## Changing a player
 
 As with every entity, **read freely, change from the right thread**. Most of the time you are
@@ -65,26 +69,31 @@ player.execute(() -> {
     player.setFireTicks(0);
     player.addEffect(ctx.server().registries().effects()
             .instance(MobEffectKeys.SPEED, 20 * 30, 1)); // 30 s of Speed II
-    player.setAttributeBase(AttributeKeys.SCALE.key(), 1.5);
+    player.setAttributeBase(AttributeKeys.SCALE, 1.5);
+    player.giveExperienceLevels(5);
 });
 ```
 
 | Method | Purpose |
 | --- | --- |
-| `health()`, `setHealth(f)`, `maxHealth()`, `heal(f)` | Health, in half-hearts. |
-| `damage(source, amount)`, `kill(killer)` | Hurt or kill through the combat rules (armour, events…). |
-| `addEffect(...)`, `effect(type)`, `removeEffect(type)`, `clearEffects()` | Potion effects. |
+| `health()`, `setHealth(f)`, `maxHealth()`, `heal(f)`, `absorptionAmount()` | Health, in half-hearts. |
+| `damage(source, amount)`, `kill(killer)` | Hurt or kill through the [combat service](/guides/services/#partly-replaceable) (armour, events…). |
+| `addEffect(...)`, `effect(type)`, `hasEffect(type)`, `removeEffect(type)`, `clearEffects()` | Potion effects. |
 | `gameMode()`, `setGameMode(mode)` | Game mode. |
-| `setAttributeBase(key, value)`, `resetAttributeBase(key)` | Base value of an attribute (`AttributeKeys`). |
+| `abilities()`, `setAbilities(...)` | Flying, flight and walk speed, invulnerability… |
+| `attributeValue(key)`, `setAttributeBase(key, value)`, `resetAttributeBase(key)` | Attributes (`AttributeKeys`). |
+| `experienceLevel()`, `giveExperience(points)`, `giveExperienceLevels(n)`, `setExperience(level, progress)` | Experience. |
 | `respawnPoint()`, `setRespawnPoint(...)`, `respawn()` | Respawn point; force a respawn from the death screen. |
-| `inventory()`, `enderChest()`, `heldItem()` | See [Items and inventories](/guides/items/). |
+| `inventory()`, `enderChest()`, `heldItem()`, `equipment(slot)` | See [Items and inventories](/guides/items/). |
 | `input()` | Keys currently pressed (forward, jump, sneak…). |
-| `ping()`, `address()`, `profile()` | Connection details. |
-| `kick(reason)` | Disconnect the player. |
+| `ping()`, `address()`, `profile()`, `clientBrand()` | Connection details. |
+| `activePostEffects()`, `activatePostEffect(key)`, `clearActivePostEffects()` | Post effects (resource pack shaders). |
+| `kick(reason)`, `transfer(host, port)` | Disconnect the player, or send them to another server ([guide](/guides/messaging/#transfers)). |
 | `isOperator()`, `setOperator(b)` | Operator status (saved in `ops.json`). |
 
 The keys of vanilla effects, attributes, items, blocks, sounds… are generated in
-`fr.fidorial.registry.keys` (`MobEffectKeys`, `AttributeKeys`, `ItemKeys`, `BlockTypeKeys`…).
+`fr.fidorial.registry.keys` (`MobEffectKeys`, `AttributeKeys`, `ItemKeys`, `BlockTypeKeys`…). They are
+`TypedKey`s, bound to their registry.
 
 ## Teleporting
 
@@ -105,7 +114,8 @@ player.teleport(otherPlayer);   // to another entity
 ```
 
 `player.location()` gives the current position (with the world, the yaw and the pitch);
-`location().blockX()`, `blockY()`, `blockZ()` round it to the block.
+`location().blockX()`, `blockY()`, `blockZ()` round it to the block, `location().chunk()` gives its
+chunk.
 
 ## Other entities
 
@@ -121,8 +131,11 @@ for (final Entity entity : world.entities()) {
 world.entity(uuid);   // Optional
 
 // /summon also works with plugin mobs: see "Custom mobs and effects".
-ctx.server().registries().mobs().spawn(Key.key("cow"), player.location());
+ctx.server().registries().mobs().spawn(EntityTypeKeys.COW, player.location());
 ```
+
+`world.dropItem(location, stack)` and `world.dropExperience(location, amount)` drop items and
+experience orbs.
 
 ## Offline players
 
@@ -139,6 +152,10 @@ offline.setOperator(uuid, true);
 offline.lookup("Notch").thenAccept(found ->
         found.ifPresent(p -> ctx.logger().info("{} is {}", p.name().orElse("?"), p.uuid())));
 ```
+
+An `OfflinePlayer` also says when the player was first and last seen, whether they are banned or
+whitelisted, and `snapshot()` reads their game mode, inventory and ender chest, from the connected
+player or from storage.
 
 ## Bans and whitelist
 
@@ -157,9 +174,9 @@ bans.isBanned(uuid);
 bans.pardon(uuid);
 ```
 
-The whitelist lives in `players().whitelist()`: `enabled(true)`, `add(uuid, name)`,
-`remove(uuid)`, `contains(uuid)`. Both are saved to `banned-players.json`, `banned-ips.json` and
-`whitelist.json`.
+Addresses are banned the same way, with `BanEntry.Address`. The whitelist lives in
+`players().whitelist()`: `enabled(true)`, `add(uuid, name)`, `remove(uuid)`, `contains(uuid)`. Both are
+saved to `banned-players.json`, `banned-ips.json` and `whitelist.json`.
 
 To refuse someone at login for your own reasons, use
 [`PlayerLoginAttemptEvent`](/guides/events/#refusing-a-connection).

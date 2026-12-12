@@ -1,0 +1,78 @@
+---
+title: Tests de scénario
+description: Écrire des tests de scénario qui pilotent un vrai serveur Fidorial, tick par tick, avec des joueurs simulés.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Un **test de scénario** tourne contre un vrai serveur : il pose des blocs, fait apparaître des joueurs
+simulés, laisse le jeu tourner, et vérifie ce qui s'est passé. Fidorial teste son propre gameplay de
+cette façon, et l'API expose le même harnais dans `fr.fidorial.testing`.
+
+## Écrire un test
+
+Un test est une méthode `public static void` qui prend un `ScenarioTestHelper`, annotée avec
+`@ScenarioTest` :
+
+```java
+public final class AgricultureTests {
+
+    @ScenarioTest(group = "monplugin.agriculture", timeoutTicks = 400)
+    public static void laPousseTientSurLaPierreDeLEnd(final ScenarioTestHelper helper) {
+        final World world = helper.world();
+        final BlockPosition sol = Position.block(8, -49, 8);
+        final BlockPosition pousse = sol.relative(BlockFace.UP);
+
+        helper.sequence()
+                .execute(() -> {
+                    world.blockStateId(sol);   // charge le chunk
+                    helper.summonPlayer("Jardinier", Location.of(world, 8.5, -48, 4.5), GameMode.SURVIVAL);
+                    world.setBlockStateId(sol, Blocks.data("minecraft:end_stone").networkId());
+                    world.setBlockStateId(pousse, Blocks.data("minecraft:chorus_flower").networkId());
+                })
+                .waitUntil(() -> helper.assertBlockAt(pousse, BlockTypeKeys.CHORUS_FLOWER))
+                .build();
+    }
+}
+```
+
+| `@ScenarioTest` | Défaut | Signification |
+| --- | --- | --- |
+| `group` | `fidorial.builtin` | Le groupe du test, pour lancer des tests au choix. |
+| `timeoutTicks` | `200` | Ticks au bout desquels le test échoue. |
+| `required` | `true` | Un échec de ce test fait-il échouer toute la série. |
+
+## L'assistant
+
+| `ScenarioTestHelper` | Rôle |
+| --- | --- |
+| `world()` | Le monde du test : chaque test a son propre monde (`scenario_test:<groupe>/<test>`), un sol plat de pierre taillée dont la couche du dessus est en y = -49. |
+| `summonPlayer(nom, position, mode)` | Un joueur simulé, retiré à la fin du test quel que soit le résultat. |
+| `assertTrue(...)`, `assertFalse(...)`, `assertBlockAt(position, bloc)`, `fail(raison)` | Les vérifications : un échec arrête le test, avec le tick où il s'est produit. |
+| `sequence()` | Des étapes exécutées un tick à la fois : `execute(action)` s'exécute une fois, `waitUntil(vérification)` ou `waitUntil(condition, message)` est retenté à chaque tick jusqu'à ce qu'il passe ou que le test expire. Termine par `build()`. |
+
+Un test sans séquence réussit dès que sa méthode se termine sans échec. La méthode et les étapes
+tournent sur le thread de la région du monde de test : elles peuvent modifier blocs et entités
+directement.
+
+## Lancer les tests
+
+<Aside type="caution" title="Depuis le dépôt du serveur, pour l'instant">
+	Le lanceur n'est pas encore publié comme outil à part : il tourne depuis un clone du
+	[dépôt du serveur](https://github.com/Fidorial/Fidorial).
+</Aside>
+
+```sh
+./gradlew :fidorial-server:testScenarios
+```
+
+La tâche démarre un serveur sans réseau ni console, charge les plugins copiés dans son dossier de
+travail (`fidorial-server/build/tmp/scenario-tests/plugins/`), cherche les méthodes `@ScenarioTest` dans
+les packages donnés en arguments, dans le serveur et dans chaque plugin chargé, les exécute toutes en
+parallèle, et échoue si un test obligatoire a échoué. Le dossier est vidé à chaque lancement : pour
+exécuter les tiens, fais copier ton jar par la tâche à côté de `TestPlugin.jar` (son bloc `doFirst`), et
+ajoute ton package de tests à ses `args`, dans `fidorial-server/build.gradle.kts`.
+
+`-PregionSectionShift=0` lance les tests avec des sections d'un seul chunk : chaque bord de chunk est
+alors un bord de [région](/fr/guides/threads/), un bon moyen d'attraper le code qui touche un bloc
+depuis le mauvais thread.

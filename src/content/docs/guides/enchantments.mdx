@@ -1,0 +1,133 @@
+---
+title: Enchantments
+description: Add enchantments, in Java or in data pack JSON, give behaviours to vanilla ones, and enchant items from code.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Enchantments are a data-driven registry, sent to clients like biomes: a new enchantment shows up in
+the enchanting table, on anvils, in books and in `/enchant` with no client mod. What it **does** comes
+from two places:
+
+- **effect components**, the JSON effects of vanilla data packs (`minecraft:damage`,
+  `minecraft:post_attack`…), run by the server for those it supports;
+- an **`EnchantmentBehaviour`**, Java code called at the right moments (hit, hurt, tick, equip…).
+
+## An enchantment in Java
+
+Register it in the `enchantment` [registry](/guides/registries/), in `onLoad()`:
+
+```java
+public static final TypedKey<EnchantmentDefinition> LIFESTEAL =
+        TypedKey.withRegistry(RegistryKey.ENCHANTMENT, "myplugin:lifesteal");
+
+@Override
+public void onLoad(final PluginContext ctx) {
+    final WritableRegistry<EnchantmentDefinition> registry = ctx.server().registries().writable(RegistryKey.ENCHANTMENT);
+    final Enchantments enchantments = ctx.server().registries().enchantments();
+
+    registry.register(enchantments.define(LIFESTEAL)
+            .description(Component.text("Lifesteal", NamedTextColor.DARK_RED))
+            .supportedItemTag(ItemTagKeys.ENCHANTABLE_WEAPON)       // what it can go on
+            .primaryItemTag(ItemTagKeys.ENCHANTABLE_SHARP_WEAPON)   // what the table offers it for
+            .maxLevel(3)
+            .weight(2)
+            .anvilCost(4)
+            .minCost(15, 9)
+            .maxCost(65, 9)
+            .slots(EquipmentSlotGroup.MAIN_HAND)
+            .behaviour(new LifestealBehaviour())
+            .build(), this);
+}
+```
+
+```java
+final class LifestealBehaviour implements EnchantmentBehaviour {
+
+    @Override
+    public void onAttack(final EnchantedItem item, final LivingEntity victim, final DamageSource source, final float damage) {
+        // Heals the attacker by 10% of the damage dealt, per level.
+        item.owner().heal(damage * 0.1f * item.level());
+    }
+}
+```
+
+`EnchantedItem` gives the enchantment, its `level()`, the `item()`, the `slot()` it sits in and its
+`owner()`. The hooks of `EnchantmentBehaviour`, all optional:
+
+| Hook | Called |
+| --- | --- |
+| `modifyDamage(...)` | when the owner hits: returns the new damage. |
+| `onAttack(item, victim, source, damage)` | after the owner hit something. |
+| `modifyKnockback(...)`, `modifyArmorEffectiveness(...)` | when the owner hits: knockback, how much of the victim's armour counts. |
+| `modifyProtection(item, source, protection)` | when the owner is hurt: protection points against that source. |
+| `isImmuneTo(item, source)` | when the owner is hurt: `true` cancels the damage. |
+| `onHurt(item, attacker, source, damage)` | after the owner was hurt. |
+| `onTick(item)` | every tick, while the item is worn or held in a slot the enchantment works in. |
+| `onEquip(item)`, `onUnequip(item)` | when the item enters or leaves such a slot. |
+| `attributeModifiers(item)` | attribute modifiers granted while equipped. |
+| `preventsArmorChange(item)`, `preventsDrop(item)` | curses: keep the item in its slot, or destroy it on death. |
+
+`effectsJson(...)` on the builder adds vanilla effect components next to the behaviour.
+
+## An enchantment in data pack JSON
+
+`registerFromJson` reads the vanilla data pack format, effects included:
+
+```java
+registry.registerFromJson(TypedKey.withRegistry(RegistryKey.ENCHANTMENT, "myplugin:glacial"), """
+        {
+          "description": {"text": "Glacial", "color": "aqua"},
+          "supported_items": "#minecraft:enchantable/weapon",
+          "weight": 2,
+          "max_level": 2,
+          "min_cost": {"base": 10, "per_level_above_first": 20},
+          "max_cost": {"base": 60, "per_level_above_first": 20},
+          "anvil_cost": 4,
+          "slots": ["mainhand"],
+          "effects": {
+            "minecraft:post_attack": [{
+              "enchanted": "attacker",
+              "affected": "victim",
+              "effect": {"type": "minecraft:apply_mob_effect", "to_apply": "minecraft:slowness",
+                         "min_duration": 2, "max_duration": 4, "min_amplifier": 0, "max_amplifier": 1}
+            }]
+          }
+        }
+        """, this);
+```
+
+`enchantments.supportedEffectComponents()` lists the effect components the server runs; the others
+are kept and sent to clients, but do nothing yet.
+
+## Giving a behaviour to a vanilla enchantment
+
+`attach` adds a behaviour to an enchantment that already exists, a vanilla one included:
+
+```java
+ctx.server().registries().enchantments().attach(EnchantmentKeys.SHARPNESS, new MyExtraSharpness(), this);
+```
+
+## Enchanting from code
+
+```java
+final Enchantments enchantments = ctx.server().registries().enchantments();
+
+ItemStack sword = ItemStack.of(ItemKeys.DIAMOND_SWORD);
+sword = enchantments.enchant(sword, LIFESTEAL, 2);
+sword = enchantments.enchant(sword, EnchantmentKeys.SHARPNESS, 5);
+
+enchantments.level(sword, LIFESTEAL);              // 2
+enchantments.level(player, LIFESTEAL);             // highest level among what the player wears or holds
+enchantments.canEnchant(sword, EnchantmentKeys.SMITE);
+enchantments.areCompatible(EnchantmentKeys.SHARPNESS, EnchantmentKeys.SMITE);
+final ItemStack book = enchantments.enchantedBook(LIFESTEAL, 3);
+```
+
+The enchantments of a stack are its `ENCHANTMENTS` [data component](/guides/items/#data-components)
+(`STORED_ENCHANTMENTS` for a book).
+
+<Aside type="note">
+	Your enchantments, the vanilla ones you replaced and the behaviours you attached are all removed
+	when your plugin is disabled.
+</Aside>

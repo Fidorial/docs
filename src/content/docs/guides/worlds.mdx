@@ -1,0 +1,171 @@
+---
+title: Worlds and generation
+description: Find, create and unload worlds, generate terrain, query the noise terrain, and drive game rules, time, weather, chunks and data pack structures.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Everything starts from `ctx.server().worlds()`, the `WorldManager`. A world is identified by a key:
+`minecraft:overworld`, `minecraft:the_nether`, `minecraft:the_end`, then whatever plugins create.
+
+```java
+final WorldManager worlds = ctx.server().worlds();
+
+worlds.all();                                        // the loaded worlds
+final World overworld = worlds.get(Key.key("overworld")).orElseThrow();
+worlds.defaultWorld();                               // where new players spawn (worlds.default-world)
+```
+
+A `World` is also an Adventure audience: sending it a message reaches the players in it.
+
+## Generation
+
+The server generates the three vanilla dimensions itself, from noise: terrain shaped by density
+functions, multi-noise biomes, aquifers, caves, surface rules, ores, trees, plants… The algorithm is
+derived from [minecraft.wiki](https://minecraft.wiki), so it gives landscapes of the same kind as
+vanilla, not the same ones for the same seed.
+
+<Aside type="note" title="Structures">
+	Fidorial ships no structure (villages, strongholds…), for copyright reasons. Drop a data pack that
+	provides them in `world/datapacks/`, and they are placed during generation when
+	`gameplay.generate-structures` is on.
+</Aside>
+
+A plugin changes generation in two ways:
+
+- it replaces the generator of the **overworld** with the `WorldGenerator`
+  [service](/guides/services/#example-1-a-world-generator), registered in `onLoad()`;
+- it gives a generator to a **world of its own** when it creates it (below).
+
+## Creating a world
+
+```java
+ctx.events().subscribe(ServerStartedEvent.class, event -> {
+    final World arena = ctx.server().worlds().create(WorldSpec.builder(Key.key("myplugin", "arena"))
+            .seed(42L)
+            .generator(new CheckerboardGenerator())
+            .build());
+});
+```
+
+`create` gives back the world if it is already loaded, and reuses what was saved for it in
+`world/dimensions/`. With no generator, a new world is a flat cobblestone floor.
+`create(key, generator)` is a shortcut with a seed of `0`.
+
+<Aside type="caution" title="Players go through the configuration phase">
+	Clients must learn about a new world: creating one sends every connected player back through the
+	configuration phase (they get `PlayerQuitEvent` then `PlayerJoinEvent` again). Create your worlds
+	at startup, in `ServerStartedEvent`, rather than while people play.
+</Aside>
+
+A generator gives the dimension type of its world with `dimensionType()`: override it to use one of
+yours (see [Registries](/guides/registries/#dimension-types)).
+
+`worlds.unload(key, save)` unloads a world, saving it first if asked. It refuses to unload the last
+world, or a world that still holds players.
+
+### Writing a generator
+
+A `WorldGenerator` fills each new chunk through a `GeneratedChunk`: X and Z are local to the chunk
+(0 to 15), Y is absolute, and blocks and biomes are given by their generated keys:
+
+```java
+chunk.setBlock(x, y, z, BlockTypeKeys.STONE);
+chunk.setBlock(x, y, z, BlockTypeKeys.OAK_LOG, Map.of("axis", "x"));   // a block state
+chunk.setBiome(x, y, z, BiomeKeys.DESERT);                             // the 4×4×4 cell holding the block
+chunk.blockAt(x, y, z);                                                // what was placed so far
+```
+
+`generate` runs on the chunk worker threads, several chunks in parallel: keep the generator free of
+shared mutable state. `generatesStructures()` (true by default) lets data pack structures be placed on
+top, and `describeForSave()` tells what to write in `level.dat` for vanilla tools.
+
+## Querying the terrain
+
+The `NoiseTerrains` service builds and finds the noise terrains the server generates with. A
+`NoiseTerrain` answers questions **without loading or generating any chunk**, always the same way for
+the same seed, from any thread:
+
+```java
+final NoiseTerrains terrains = ctx.services().get(NoiseTerrains.class);
+
+terrains.of(overworld).ifPresent(terrain -> {
+    final int ground = terrain.surfaceHeight(0, 0);
+    ctx.logger().info("At 0 0: ground at y={}, biome {}, sea at y={}",
+            ground, terrain.biomeAt(0, ground, 0).key().asString(), terrain.seaLevel());
+});
+
+// A terrain of its own, to query without any world:
+final NoiseTerrain amplified = terrains.create(Key.key("amplified"), Key.key("overworld"), 42L);
+```
+
+`terrains.settings()` and `biomePresets()` list what can be built, `density(function, x, y, z)`
+evaluates a density function of the world generation data, and `terrains.generator(settings, preset)`
+gives a `WorldGenerator` shaping its world from noise: pass it to `WorldSpec` for an amplified world
+of your own, for instance.
+
+## Game rules
+
+The overworld holds the **base** values of the game rules; every other world follows them, unless it
+overrides a rule:
+
+```java
+final GameRules base = ctx.server().worlds().gameRules();
+base.setBoolean(GameRuleKeys.KEEP_INVENTORY, true);
+
+final WorldGameRules nether = netherWorld.gameRules();
+nether.setBoolean(GameRuleKeys.KEEP_INVENTORY, false);   // an override for the Nether only
+nether.isOverridden(GameRuleKeys.KEEP_INVENTORY);        // true
+nether.removeOverride(GameRuleKeys.KEEP_INVENTORY);      // back to the base value
+```
+
+`getBoolean`, `getInt`, `getAsString`, `set(rule, text)` and `reset(rule)` work on any rule; the keys
+of the vanilla rules are generated in `GameRuleKeys`. Every change goes through
+`GameRuleChangeEvent`, which a listener can cancel or alter with `setNewValue(...)`.
+
+## Time and weather
+
+Each world has its own day/night cycle and weather, both saved in `level.dat`:
+
+```java
+final DayNightCycle cycle = overworld.dayNightCycle();
+cycle.setTime(6000);                 // noon
+cycle.setDoDaylightCycle(false);     // stop the sun
+cycle.isNight();
+cycle.phase();                       // DayPhase
+cycle.setRate(2f);                   // days twice as fast
+
+overworld.weather().setWeather(Weather.CLEAR, 20 * 60 * 10);   // clear sky for ten minutes
+overworld.weather().isRaining();
+```
+
+## Chunks and blocks
+
+```java
+overworld.chunkAsync(0, 0).thenAccept(chunk -> chunk.execute(() -> {
+    final int state = chunk.blockStateId(0, 64, 0);
+}));
+
+overworld.chunkIfLoaded(0, 0);                 // Optional, never loads
+overworld.setChunkForceLoaded(0, 0, true);     // keep it loaded, like /forceload
+overworld.blockKeyAt(Position.block(0, 64, 0));
+overworld.lightLevel(Position.block(0, 64, 0));
+```
+
+Reading is allowed from any thread; changing a block (`setBlockStateId`) goes through the thread of
+its [region](/guides/threads/). `Blocks.data("minecraft:oak_log[axis=x]")` parses a block state, and
+`BlockData` reads and changes its properties.
+
+## Data pack structures
+
+`ctx.server().worlds().structures()` gives the structures of the data packs in `world/datapacks/`:
+
+```java
+final StructureManager structures = ctx.server().worlds().structures();
+structures.structures();                       // the keys of the structures
+structures.placeStructure(overworld, Position.block(100, 70, 100), Key.key("myplugin", "tower"));
+structures.locate(overworld, Position.block(0, 64, 0), Key.key("myplugin", "tower"), 100)
+        .thenAccept(found -> found.ifPresent(pos -> ctx.logger().info("Tower at {}", pos)));
+```
+
+Templates (`.nbt` structure files) are placed with `placeTemplate(...)`, like `/place template`.

@@ -15,12 +15,12 @@ The client only knows vanilla entity types, so a new mob **looks like** a vanill
 `networkType`) while the server gives it its own stats and brain. Here, a bull that looks like a cow:
 
 ```java
-public static final Key BULL = Key.key("myplugin", "bull");
+public static final TypedKey<EntityType> BULL = TypedKey.withRegistry(RegistryKey.ENTITY_TYPE, "myplugin:bull");
 
 @Override
 public void onLoad(final PluginContext ctx) {
     ctx.server().registries().mobs().register(
-            MobDefinition.builder(BULL, Key.key("cow"))
+            MobDefinition.builder(BULL, EntityTypeKeys.COW)
                     .maxHealth(24f)                 // half-hearts
                     .movementSpeed(0.28)            // blocks per tick
                     .size(0.95, 1.45)               // hitbox, in blocks
@@ -96,10 +96,28 @@ directly, but never block.
 
 ```java
 // Every new cow charges at players.
-ctx.server().registries().mobs().attach(Key.key("cow"), BullBehaviour::new, this);
+ctx.server().registries().mobs().attach(EntityTypeKeys.COW, BullBehaviour::new, this);
 ```
 
 `mob.behaviour(BullBehaviour.class)` finds your behaviour back on a given mob.
+
+### The built-in mobs
+
+The mobs the server ships with have interfaces of their own in `fr.fidorial.entity.mob.creature`
+(`Chicken`, `Cow`, `Mooshroom`, `Pig`, `Sheep`), `fr.fidorial.entity.mob.monster` (`Creeper`,
+`Zombie`, `Husk`, `Drowned`, `Frostbite`, `Enderman`, `Spider`, `Slime`, `MagmaCube`, `SulfurCube`…)
+and `fr.fidorial.entity.mob.ambient` (`Bat`):
+
+```java
+if (mob instanceof final Creeper creeper) {
+    creeper.setPowered(true);
+    creeper.setFuseTicks(60);
+}
+```
+
+What they do to the world is announced by the [mob events](/guides/events/#mobs) (`MobTargetEvent`,
+`MobExplodeEvent`, `MobChangeBlockEvent`…), and can be narrowed world by world in the `mobs`
+section of the [world configuration](/reference/configuration/#mobs).
 
 ## Goals
 
@@ -137,20 +155,24 @@ that `canStart()` takes over; the running goal stops as soon as `shouldContinue(
 
 		    @Override
 		    public boolean shouldContinue() {
-		        final Player target = mob.target();
+		        final LivingEntity target = mob.target();
 		        return target != null && target.isAlive() && !mob.isDead()
 		                && mob.distanceSqTo(target) < mob.followRange() * mob.followRange();
 		    }
 
 		    @Override
 		    public void tick() {
-		        final Player target = mob.target();
+		        final LivingEntity target = mob.target();
+		        if (target == null) {
+		            return;
+		        }
 		        mob.lookAt(target);
 		        if (++ticks % 10 == 1) {   // do not recompute the path every tick
 		            mob.navigateTo(target.location(), mob.movementSpeed() * 1.5);
 		        }
 		        if (mob.distanceSqTo(target) < 2.0) {
-		            target.damage(DamageSource.mobAttack(mob), mob.attackDamage());
+		            final CombatService combat = mob.server().services().get(CombatService.class);
+		            target.damage(combat.sources().mobAttack(mob), mob.attackDamage());
 		        }
 		    }
 
@@ -247,7 +269,7 @@ vanilla effects: a **fallback** whose icon they display instead.
 
 ```java
 public static final TypedKey<MobEffect> BLEEDING =
-        TypedKey.create(RegistryKey.MOB_EFFECT, Key.key("myplugin", "bleeding"));
+        TypedKey.withRegistry(RegistryKey.MOB_EFFECT, "myplugin:bleeding");
 
 @Override
 public void onLoad(final PluginContext ctx) {
@@ -266,7 +288,8 @@ final class BleedingBehaviour implements MobEffectBehaviour {
     @Override
     public void onTick(final LivingEntity entity, final MobEffectInstance effect) {
         if (effect.duration() % 40 == 0) {   // every 2 seconds
-            entity.damage(DamageSource.generic(), 1f + effect.amplifier());
+            final CombatService combat = entity.server().services().get(CombatService.class);
+            entity.damage(combat.sources().generic(), 1f + effect.amplifier());
         }
     }
 }

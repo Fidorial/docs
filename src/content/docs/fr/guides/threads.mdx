@@ -1,6 +1,6 @@
 ---
 title: Threads et régions
-description: Comprendre le découpage du monde en régions, et exécuter du code sur le bon thread.
+description: Comprendre comment le monde est tické par régions qui suivent ce qui est chargé, et exécuter du code sur le bon thread.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -10,10 +10,24 @@ thread principal qui fait tourner tout le monde. Le serveur s'inspire de Folia.
 
 ## Le modèle
 
-- Chaque monde est découpé en **régions** de 32×32 chunks par défaut (réglable avec
-  `region-section-shift` dans la configuration du serveur).
-- Chaque région est tickée à **20 TPS**, indépendamment des autres, par un thread du pool
-  `region-workers`.
+Un monde est découpé en **sections**, des carrés de 32×32 chunks par défaut (réglable avec
+`threading.region-section-shift` dans la [configuration du serveur](/fr/reference/configuration/#threading)).
+Les sections ne bougent jamais : le jeu y range ce qu'il stocke par section, comme les ticks de blocs
+planifiés.
+
+Une **région** est un groupe de sections proches les unes des autres, tické par un seul thread à la
+fois :
+
+- Une section est **occupée** tant qu'elle contient un chunk chargé, un joueur ou un autre ticket, ou
+  du travail en attente, et encore un moment après. Les sections autour d'une section occupée existent
+  aussi, comme une marge d'au moins 8 chunks.
+- Des sections voisines appartiennent toujours à la même région. Deux régions sont donc toujours
+  séparées par une bande où rien n'est chargé, que rien ne traverse en un tick : ce qui interagit est
+  tické sur un seul thread, dans un seul ordre, comme dans vanilla.
+- Les régions **se forment autour de ce qui est chargé** : elles **fusionnent** quand elles se
+  rapprochent (deux joueurs qui marchent l'un vers l'autre) et **se séparent** quand elles s'éloignent.
+- Chaque région tourne à **20 TPS** avec sa propre horloge, sur un thread du pool `region-workers`. Une
+  région n'est pas liée à un thread : le pool confie le tick suivant au thread qui est libre.
 - Un bloc ou une entité appartient à **une seule région à la fois**, donc à un seul thread.
 
 D'où deux règles :
@@ -23,7 +37,8 @@ D'où deux règles :
    région bloquée, ce sont tous ses joueurs qui lag.
 
 <Aside type="tip">
-	La commande `/tps` (ou `tps` dans la console) affiche la santé de chaque région.
+	La commande `/tps` (ou `tps` dans la console) affiche la santé de chaque région, et `/tpsbar` la
+	garde à l'écran.
 </Aside>
 
 ## Où tourne ton code
@@ -34,75 +49,112 @@ D'où deux règles :
 | un listener d'événement | celui qui publie l'événement : voir [Événements](/fr/guides/events/#sur-quel-thread-) |
 | une commande | un thread virtuel dédié aux commandes |
 | une tâche passée à `execute(...)` | le thread de la région visée |
-| un `WorldGenerator` | un thread de génération de chunks |
+| un comportement de mob ou un objectif, un comportement de redstone ou d'agriculture | le thread de la région qui contient le mob ou le bloc |
+| un `WorldGenerator` | un thread de chunks (`chunk-workers`), plusieurs chunks en parallèle |
+| un listener de messages de plugin | un thread réseau |
+| un calque de carte | un thread de rendu des cartes, hors des threads de région |
 
 ## Exécuter sur le thread d'une entité
 
 Les entités (joueurs compris) et les chunks implémentent `SchedulerSource` :
 
 ```java
-joueur.execute(() -> joueur.sendActionBar(Component.text("Coucou")));
-joueur.executeDelayed(() -> joueur.setGameMode(GameMode.SURVIVAL), 100); // dans 5 secondes
-joueur.isOwnedByCurrentThread();                                          // suis-je sur son thread ?
+player.execute(() -> player.sendActionBar(Component.text("Salut")));
+player.executeDelayed(() -> player.setGameMode(GameMode.SURVIVAL), 100); // dans 5 secondes
+player.isOwnedByCurrentThread();                                         // suis-je sur son thread ?
 ```
 
-La région est déterminée **au moment où tu planifies la tâche**. Si l'entité a disparu, `execute`
-renvoie `false` et la tâche n'est pas planifiée.
+Les tâches d'une entité s'exécutent **dans l'ordre où elles ont été planifiées**, sur la région qui
+contient l'entité au moment de passer : elles la **suivent** d'une région à l'autre.
+
+Une tâche est soit exécutée, soit **abandonnée**, jamais les deux. Elle est abandonnée quand son
+entité est retirée (mort, déchargement, joueur qui part) ou quand sa région ne peut plus l'exécuter.
+Donne un second `Runnable` pour le savoir :
+
+```java
+player.execute(
+        () -> player.sendMessage(Component.text("Toujours là !")),
+        () -> ctx.logger().info("{} est parti avant que la tâche passe", player.name()));
+```
+
+Ce rappel d'abandon peut tourner sur n'importe quel thread. Si l'entité a déjà disparu au moment de
+l'appel, `execute` renvoie `false` et ni la tâche ni le rappel ne s'exécuteront.
+
+<Aside type="caution" title="Ne garde pas les objets Player">
+	Quand un joueur repasse par la phase de configuration (pour recevoir de nouveaux registres ou un
+	nouveau monde, par exemple), le serveur retire l'objet `Player` et en crée un nouveau, comme
+	vanilla : les tâches planifiées sur l'ancien sont abandonnées. Garde l'**UUID**, et récupère le
+	joueur avec `server().players().get(uuid)` quand tu en as besoin.
+</Aside>
 
 ## Exécuter à une position
 
-Pour une position plutôt qu'une entité, on passe par le scheduler du serveur (ou du monde), avec la
-clé du monde et le chunk :
+Pour une position plutôt qu'une entité, passe par le scheduler du serveur (ou du monde), avec la clé
+du monde et le chunk :
 
 ```java
 ctx.events().subscribe(BlockBreakEvent.class, event -> {
-    final World monde = event.world();
-    final BlockPos pos = event.position();
-    // Ici, on est déjà sur le thread de la région qui possède ce bloc.
+    final World world = event.world();
+    final BlockPosition pos = event.position();
+    // Ici on est déjà sur le thread de la région qui possède ce bloc.
 
     // Agir sur le même bloc dans 5 secondes (100 ticks) :
-    monde.scheduler().executeDelayed(monde.key(), pos.chunk(), () ->
-            ctx.logger().info("Bloc en {} : {}", pos, monde.blockKeyAt(pos)), 100);
+    world.scheduler().executeDelayed(world.key(), pos.chunk(), () ->
+            ctx.logger().info("Bloc en {} : {}", pos, world.blockKeyAt(pos)), 100);
 });
 ```
 
 | Méthode de `RegionizedScheduler` | Rôle |
 | --- | --- |
-| `execute(monde, chunk, tâche)` | dès que possible, sur le thread de la région |
-| `executeDelayed(monde, chunk, tâche, ticks)` | après au moins `ticks` ticks |
-| `isOwnedByCurrentThread(monde, chunk)` | savoir si on est déjà sur le bon thread |
-| `tpsSnapshots()` | TPS et ms/tick de chaque région, de la pire à la meilleure |
+| `execute(monde, chunk, tâche)` | dès que possible, sur le thread de la région qui possède le chunk |
+| `executeDelayed(monde, chunk, tâche, ticks)` | après au moins `ticks` ticks de cette région |
+| `isOwnedByCurrentThread(monde, chunk)` | vérifier si tu es déjà sur le bon thread |
+| `tpsSnapshots()` | les performances de chaque région, la pire d'abord |
+
+Planifier à une position ne charge **pas** son chunk : la section devient occupée un moment pour
+qu'une région exécute la tâche, mais les blocs peuvent ne pas être là. Charge d'abord le chunk avec
+`world.chunkAsync(x, z)`, dont le `Chunk` est lui-même une `SchedulerSource` :
+
+```java
+world.chunkAsync(0, 0).thenAccept(chunk -> chunk.execute(() -> {
+    final int state = chunk.blockStateId(0, 64, 0);
+    // ...
+}));
+```
+
+`execute` ne renvoie `false` qu'une fois le serveur en train de s'arrêter, ou le monde déchargé.
 
 ## Répéter une tâche
 
-Il n'y a pas de tâche répétée toute faite : une tâche se replanifie elle-même. Par exemple, pour
-afficher la position d'un joueur chaque seconde :
+Il n'y a pas de tâche répétée intégrée : une tâche se replanifie elle-même. Par exemple, pour afficher
+la position d'un joueur chaque seconde :
 
 ```java
 private volatile boolean actif;
 
-private void chaqueSeconde(final Player joueur) {
-    joueur.executeDelayed(() -> {
-        if (!actif || joueur.isRemoved()) {
-            return; // le plugin est arrêté, ou le joueur est parti : on ne replanifie pas
+private void chaqueSeconde(final Player player) {
+    player.executeDelayed(() -> {
+        if (!actif) {
+            return; // le plugin s'est arrêté : on ne replanifie pas
         }
-        joueur.sendActionBar(Component.text("Position : " + joueur.location().blockPos()));
-        chaqueSeconde(joueur);
-    }, 20);
+        final Location at = player.location();
+        player.sendActionBar(Component.text("Position : " + at.blockX() + " " + at.blockY() + " " + at.blockZ()));
+        chaqueSeconde(player);
+    }, () -> { /* le joueur est parti : la boucle s'arrête d'elle-même */ }, 20);
 }
 ```
 
 <Aside type="caution">
 	Les tâches planifiées ne sont pas rattachées à ton plugin et ne sont pas annulées quand il
-	s'arrête. Passe `actif` à `true` dans `onEnable()` et à `false` dans `onDisable()`, et vérifie-le
+	s'arrête. Mets `actif` à `true` dans `onEnable()` et à `false` dans `onDisable()`, et vérifie-le
 	dans la tâche, comme ci-dessus.
 </Aside>
 
-## Le travail long
+## Le travail lent
 
-Le serveur ne fournit pas de pool « async » pour les plugins. Pour une lecture de fichier, une
-requête HTTP ou une base de données, utilise **ton propre executor**, puis reviens sur le bon
-thread avec `execute(...)` pour appliquer le résultat :
+Le serveur ne fournit pas de pool « async » aux plugins. Pour lire un fichier, faire une requête HTTP
+ou interroger une base de données, utilise **ton propre executor**, puis reviens sur le bon thread
+avec `execute(...)` pour appliquer le résultat :
 
 ```java
 private ExecutorService io;
@@ -113,13 +165,13 @@ public void onEnable() {
     io = Executors.newVirtualThreadPerTaskExecutor();
 
     ctx.events().subscribe(PlayerJoinEvent.class, event -> {
-        final Player joueur = event.player();
+        final Player player = event.player();
 
-        // Travail long : hors du thread de région, puis retour sur le thread du joueur.
+        // Travail lent : hors du thread de région, puis retour sur le thread du joueur.
         CompletableFuture
-                .supplyAsync(() -> lireStats(joueur.uuid()), io)
-                .thenAccept(stats -> joueur.execute(() ->
-                        joueur.sendMessage(Component.text("Tes stats : " + stats))));
+                .supplyAsync(() -> lireStats(player.uuid()), io)
+                .thenAccept(stats -> player.execute(() ->
+                        player.sendMessage(Component.text("Tes stats : " + stats))));
     });
 }
 
@@ -130,5 +182,49 @@ public void onDisable() {
 }
 ```
 
-Plusieurs méthodes de l'API renvoient déjà un `CompletableFuture` pour la même raison :
-`world.chunkAsync(...)`, `entity.teleport(...)`, `player.respawn()`…
+Plusieurs méthodes de l'API renvoient déjà un `CompletableFuture` pour cette raison :
+`world.chunkAsync(...)`, `entity.teleport(...)`, `player.respawn()`, `offline().lookup(...)`…
+
+## Mesurer les régions
+
+`tpsSnapshots()` décrit chaque région sur les dernières secondes, la plus lente d'abord :
+
+```java
+for (final RegionTps region : ctx.server().scheduler().tpsSnapshots()) {
+    if (region.tps() < 18.0) {
+        ctx.logger().warn("Région {} {} dans {} : {} TPS, {} ms/tick, {} tâches en attente",
+                region.sectionX(), region.sectionZ(), region.world().asString(),
+                region.tps(), region.msptAvg(), region.queuedTasks());
+    }
+}
+```
+
+| `RegionTps` | Signification |
+| --- | --- |
+| `world()` | Le monde de la région. |
+| `sectionX()`, `sectionZ()` | Une des sections de la région, celle sous laquelle elle est rapportée. |
+| `originChunkX()`, `originChunkZ()` | Le premier chunk de cette section. |
+| `tps()` | Ticks par seconde, 20 quand tout va bien. |
+| `msptAvg()` | Millisecondes par tick en moyenne, tâches exécutées entre les ticks comprises. 50 ms est la limite pour tenir 20 TPS. |
+| `cpuPercent()` | Le temps CPU de la région, en pourcentage d'un cœur. Peut dépasser 100 quand elle prend du retard. |
+| `queuedTasks()` | Les tâches en attente dans la région. |
+| `tickets()` | Ce qui la garde chargée et active : joueurs, mobs, chunks forcés… |
+
+## Vitesse du jeu
+
+`/tick` change la vitesse du jeu, pour toutes les régions à la fois : `/tick rate 40` double la vitesse
+(de 1 à 10000), `/tick freeze` met la logique du jeu en pause, `/tick step 20` exécute 20 ticks pendant
+le gel, `/tick unfreeze` reprend. Chaque région applique un changement à son prochain tick, tout comme
+le cycle jour/nuit et la météo.
+
+Les tâches des plugins se comptent en **ticks de région** : à `/tick rate 40`, un délai de 20 ticks dure
+une demi-seconde. Pendant le gel, les régions continuent de tourner sans logique de jeu : les tâches
+s'exécutent toujours et les délais continuent de s'écouler.
+
+## Les autres threads
+
+En plus des régions, le serveur fait tourner quelques pools à lui, dimensionnés dans la section
+[`threading`](/fr/reference/configuration/#threading) : `chunk-workers` (chargement et génération des
+chunks), `light-workers` (mises à jour de la lumière) et `ai-workers` (recherche de chemin des mobs).
+Le cycle jour/nuit et la météo tournent sur leurs propres threads. Le code des plugins ne tourne pas
+sur les threads de lumière ni d'IA.

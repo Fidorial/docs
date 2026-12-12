@@ -40,15 +40,16 @@ Chaque plugin contient un fichier `fidorial.json` **à la racine de son jar**. U
 | `version`      |     ✔      | texte           | Version affichée. Aucun format imposé.                                                                                                                                                              |
 | `main`         |     ✔      | texte           | Nom complet de la classe qui implémente `Plugin`. Elle doit avoir un constructeur public sans argument.                                                                                             |
 | `authors`      |             | liste de textes | Les auteurs.                                                                                                                                                                                        |
-| `depends`      |             | liste d'`id`    | Plugins à charger et activer **avant** celui-ci.                                                                                                                                                    |
+| `depends`      |             | liste d'`id`    | Plugins à charger et activer **avant** celui-ci. Leurs classes deviennent visibles pour ce plugin.                                                                                                  |
 | `permissions`  |             | objet           | Permissions déclarées par le plugin (voir ci-dessous).                                                                                                                                              |
 | `repositories` |             | liste d'URL     | Dépôts Maven où télécharger les bibliothèques du plugin (usage avancé, voir plus bas).                                                                                                              |
 
 Les champs absents sont lus comme des listes ou des objets vides.
 
 :::caution
-Pour l'instant, un champ obligatoire manquant (`main`, par exemple) **empêche le serveur de
-démarrer**, au lieu d'ignorer seulement ce plugin. Vérifie bien les quatre champs obligatoires.
+Un champ obligatoire manquant, ou un fichier qui n'est pas du JSON valide, fait **ignorer le plugin**,
+avec une erreur dans la console. `/plugins <nom du fichier>` en donne la raison. Les champs inconnus
+sont ignorés.
 :::
 
 ## Dépendances
@@ -57,8 +58,11 @@ démarrer**, au lieu d'ignorer seulement ce plugin. Vérifie bien les quatre cha
 - Une dépendance circulaire (A dépend de B qui dépend de A) est détectée, et le plugin est ignoré.
 - Deux plugins avec le même `id` : le second est ignoré.
 
-`depends` règle seulement **l'ordre de chargement**. Il ne donne pas accès aux classes de l'autre
-plugin : chaque plugin a son propre classloader.
+`depends` règle **l'ordre de chargement**, et donne accès aux classes des plugins qu'il liste (et de
+leurs propres dépendances) : une classe est cherchée dans ton jar, puis dans le serveur, puis dans tes
+dépendances. C'est ce qui permet à un plugin d'offrir une API, un événement ou un
+[service](/fr/guides/services/#tes-propres-services) aux plugins qui dépendent de lui. Sans `depends`,
+les classes des autres plugins restent hors de portée.
 
 ## Permissions
 

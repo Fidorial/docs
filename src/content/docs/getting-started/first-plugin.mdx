@@ -12,9 +12,8 @@ We are going to write **Hello**, a small plugin that greets players when they jo
 
 - A **JDK 25** or newer. The API is compiled for Java 25; an older JDK cannot read it.
 - **Gradle** (this documentation uses the Kotlin DSL; Maven works too).
-- A **Fidorial server** to test on: download the jar from the
-  [GitHub releases](https://github.com/Euphillya/Fidorial/releases), or build it from source with
-  `./gradlew build` (the jar ends up in `fidorial-server/build/libs/`).
+- A **Fidorial server** to test on: see [Run a server](/getting-started/server/), or build one from
+  source with `./gradlew build` (the jar ends up in `fidorial-server/build/libs/`).
 
 ## Project layout
 
@@ -33,8 +32,9 @@ We are going to write **Hello**, a small plugin that greets players when they jo
 
 1. **Add the API dependency.**
 
-   The API is published on Euphyllia's Maven repository. It is `compileOnly`: the server already
-   provides it when it loads your plugin.
+   The API is published on Euphyllia's Maven repository, once per server build, under the same
+   version as the build. It is `compileOnly`: the server already provides it when it loads your
+   plugin.
 
    ```kotlin title="settings.gradle.kts"
    rootProject.name = "hello"
@@ -54,7 +54,9 @@ We are going to write **Hello**, a small plugin that greets players when they jo
    }
 
    dependencies {
-       compileOnly("fr.fidorial:fidorial-api:0.1.0-SNAPSHOT")
+       // The latest build for Minecraft 26.4. Pin an exact version (shown as "Plugin API"
+       // on the download page) to build against exactly the server you run.
+       compileOnly("fr.fidorial:fidorial-api:26.4-build.+")
    }
 
    java {
@@ -62,9 +64,15 @@ We are going to write **Hello**, a small plugin that greets players when they jo
    }
    ```
 
-   The API brings [Adventure](https://docs.advntr.dev/) (text, sounds, boss bars), Brigadier
-   (commands), Gson, Guava, fastutil, Configurate, SLF4J and JSpecify along with it. You can use them
-   directly, without declaring or bundling them.
+   The API brings [Adventure](https://docs.advntr.dev/) (text, sounds, boss bars, translations),
+   Brigadier (commands), Gson, Guava, fastutil, Configurate, SLF4J and JSpecify along with it. You can
+   use them directly, without declaring or bundling them.
+
+   <Aside type="caution" title="Do not use 0.1.0-SNAPSHOT">
+       `fr.fidorial:fidorial-api:0.1.0-SNAPSHOT` is an old artifact that no longer receives updates.
+       Versions now follow the server builds: `<minecraft version>-build.<number>+<fidorial version>`,
+       for instance `26.4-build.2+0.1.0`.
+   </Aside>
 
 2. **Describe the plugin in `fidorial.json`.**
 
@@ -121,7 +129,7 @@ We are going to write **Hello**, a small plugin that greets players when they jo
            // 2. A command: /hello (and /hello:hello).
            ctx.server().commands().register(ctx.meta(), Commands.literal("hello")
                    .executes(context -> {
-                       context.getSource().sender().sendMessage(Component.text("Hello to you!"));
+                       context.getSource().sendMessage(Component.text("Hello to you!"));
                        return Command.SINGLE_SUCCESS;
                    }));
 
@@ -160,12 +168,12 @@ The server calls the three methods of `Plugin` in this order, once each:
 
 | Method | When | What goes there |
 | --- | --- | --- |
-| `onLoad(ctx)` | Right after the plugin is instantiated, **before worlds are opened**. | Keep the context. Register anything that must exist before worlds: a world generator, biomes, dimension types. |
-| `onEnable()` | Once every plugin is loaded and worlds are open, in dependency order. | Subscribe to events, register commands. |
-| `onDisable()` | When the server stops, or if the plugin is removed. | Release what the server does not release on its own (see below). |
+| `onLoad(ctx)` | Right after the plugin is instantiated, in dependency order, **before worlds are opened**. | Keep the context. Register anything that must exist before worlds and before players connect: a world generator, biomes, dimension types, dialogs, chat types, enchantments, items, mobs, effects. |
+| `onEnable()` | Once every plugin is loaded and the worlds are open, in dependency order. | Subscribe to events, register commands, recipes, portal types, farming and redstone behaviours. |
+| `onDisable()` | When the server stops, or when the plugin is rolled back. | Release what the server does not release on its own (see below). |
 
-If `onLoad` or `onEnable` throws, the plugin is disabled and what it registered is removed. The
-server keeps starting without it.
+If `onLoad` or `onEnable` throws, the plugin is disabled (its `onDisable` is called) and what it
+registered is removed. The server keeps starting without it, and `/plugins <id>` shows the error.
 
 ### What is cleaned up for you, and what is not
 
@@ -174,13 +182,21 @@ After `onDisable()`, the server automatically removes:
 - **event subscriptions** made during `onLoad` or `onEnable` (see
   [the catch](/guides/events/#unsubscribing));
 - **services** registered with your plugin as their owner;
-- **permissions** declared in `fidorial.json`.
+- **plugin message channels** your plugin listens to;
+- **permissions** declared in `fidorial.json`;
+- what you added to the **writable registries** (biomes, dimension types, chat types, dialogs,
+  enchantments) and their tags, putting back the vanilla entries you replaced;
+- **recipes**, **portal types**, and the **enchantment**, **redstone** and **farming behaviours**
+  registered with your plugin as their owner.
 
 It does **not** remove:
 
 - **commands**, which you remove with `commands().unregisterNamespace(ctx.meta())`;
-- what you added to registries (biomes, dialogs, dimension types, mobs…);
-- your own threads and executors.
+- **mobs**, **effects** and **items** of your own: call `registries().mobs().unregisterAll(this)`,
+  `registries().effects().unregisterAll(this)` and `registries().items().unregisterAll(this)`;
+- **permission grants** given to players, and permissions **defined in code**;
+- **scheduled tasks**, your own threads and executors, and the translation sources you added to
+  Adventure's `GlobalTranslator`.
 
 ## The plugin context
 
@@ -189,9 +205,10 @@ It does **not** remove:
 | Method | Purpose |
 | --- | --- |
 | `meta()` | The content of your `fidorial.json`. |
-| `server()` | The server: players, worlds, commands, permissions, registries… |
+| `server()` | The server: players, worlds, commands, registries, scheduler, maps… |
 | `events()` | The event bus ([guide](/guides/events/)). |
 | `services()` | The service registry ([guide](/guides/services/)). |
+| `messenger()` | Plugin message channels ([guide](/guides/messaging/)). |
 | `logger()` | A logger named `plugin/<id>`, which accepts Adventure `Component`s. |
 | `dataFolder()` | The `plugins/<id>/` folder, created if missing. |
 | `resource(path)` | A file bundled in your jar, or `null` if there is none. Remember to close the stream. |
@@ -204,8 +221,7 @@ No, and the simplest is not to have one. The server loads every plugin on the cl
 loader of its own: a `module-info.java` would be ignored at runtime.
 
 If you want one anyway, it has to list every module you use (`requires fr.fidorial;`,
-`requires net.kyori.adventure.api;`…), because the API does not make them transitive. And since
-Brigadier is not a named module, you will need to compile with
+`requires com.google.gson;`…). Brigadier is not a named module, so you will also need to compile with
 `--add-reads <your.module>=ALL-UNNAMED`. That is what the test plugin in the repository does.
 
 ### What if my plugin uses another library?
@@ -219,6 +235,12 @@ getting in each other's way.
 	Libraries provided by the API (Adventure, Gson, Guava…) **always** come from the server, even if
 	your jar contains a copy. There is no point bundling them.
 </Aside>
+
+### Can my plugin use the classes of another plugin?
+
+Yes, of the plugins listed in its [`depends`](/reference/fidorial-json/#dependencies): their
+classes are visible to yours, after your own and the server's. That is how a plugin can expose an
+API, or a [service](/guides/services/#your-own-services), to the plugins that depend on it.
 
 ### Where are my plugin's logs?
 

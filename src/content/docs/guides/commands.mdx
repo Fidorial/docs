@@ -1,6 +1,6 @@
 ---
 title: Commands
-description: Declare Brigadier commands, with arguments, permissions and aliases.
+description: Declare Brigadier commands, with arguments, permissions and aliases, and run commands from code.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -15,10 +15,10 @@ Build the tree with `Commands.literal(...)` and `Commands.argument(...)`, then r
 
 ```java
 ctx.server().commands().register(ctx.meta(), Commands.literal("announce")
-        .requires(source -> source.sender().hasPermission("commands.announce"))
-        .then(Commands.argument("message", ArgumentTypes.greedyString())
+        .requires(source -> source.sender().hasPermission("myplugin.announce"))
+        .then(Commands.argument("message", StringArgumentType.greedyString())
                 .executes(context -> {
-                    final String message = context.getArgument("message", String.class);
+                    final String message = StringArgumentType.getString(context, "message");
                     // Server is an Audience: sending to the server sends to every player.
                     context.getSource().server().sendMessage(
                             Component.text("[Announcement] " + message, NamedTextColor.YELLOW));
@@ -26,57 +26,116 @@ ctx.server().commands().register(ctx.meta(), Commands.literal("announce")
                 })), Set.of("ann"));
 ```
 
-- Passing `ctx.meta()` files the command under your plugin's **id**. It answers to `/announce` and
-  `/commands:announce`.
-- The last, optional parameter adds **aliases** (here `/ann`).
+- Passing `ctx.meta()` files the command under your plugin's **id**. With an id of `myplugin`, it
+  answers to `/announce` and `/myplugin:announce`.
+- The last, optional parameter adds **aliases** (here `/ann` and `/myplugin:ann`).
 - `executes` returns an integer: `Command.SINGLE_SUCCESS` (1) if the command worked, `0` otherwise.
+  Returning a count (the number of players affected…) is fine too.
+
+### Name clashes
+
+The namespaced name (`/myplugin:announce`) always belongs to your plugin. The short name goes to the
+first plugin that claims it, and a plugin command takes the short name over a built-in one: a plugin
+registering `/tps` replaces the server's `/tps`, which stays reachable as `/minecraft:tps`. When two
+plugins want the same short name, the second one gets a warning in the console and is only reachable
+through its namespace. The `minecraft` namespace is reserved for the server.
 
 ## The command source
 
-`context.getSource()` is a `CommandSource`:
+`context.getSource()` is a `CommandSource`. It is also an Adventure `Audience`: sending a message to
+it answers whoever ran the command.
 
 | Method | Content |
 | --- | --- |
-| `sender()` | Who typed the command: a `Player`, or the console. It is an Adventure `Audience`. |
+| `sender()` | Who typed the command: a `Player`, or the `ConsoleCommandSender`. It holds the permissions. |
 | `executor()` | The entity running the command, which may differ from the `sender` (with `/execute as`, for instance). `null` for the console. |
-| `location()` | Where the command is run. |
+| `location()` | Where the command is run. `null` for the console. |
 | `server()` | The server. |
 
 For a players-only command:
 
 ```java
 if (!(context.getSource().sender() instanceof final Player player)) {
-    context.getSource().sender().sendMessage(Component.text("Players only."));
+    context.getSource().sendMessage(Component.text("Players only."));
     return 0;
 }
 ```
 
 ## Arguments
 
-`fr.fidorial.command.argument.ArgumentTypes` gathers the argument types the client understands. A
-few of them:
+Plain values come from Brigadier itself: `StringArgumentType` (`word()`, `string()`,
+`greedyString()`), `IntegerArgumentType`, `LongArgumentType`, `FloatArgumentType`,
+`DoubleArgumentType` and `BoolArgumentType`, each with its `get…(context, name)` helper.
 
-| Method | Type you get back |
-| --- | --- |
-| `word()`, `string()`, `greedyString()` | `String` |
-| `integer()`, `integer(min, max)`, `doubleArg()`, `floatArg()`… | the matching number |
-| `bool()` | `Boolean` |
-| `player()`, `players()` | `PlayerSelectorArgumentResolver` (accepts selectors such as `@p`, `@a`…) |
-| `entity()`, `entities()` | `EntitySelectorArgumentResolver` |
-| `blockPosition()` | `BlockPosResolver` (accepts `~ ~1 ~`) |
-| `world()` | `World` |
-| `gameMode()` | `GameMode` |
-| `key()` | `Key` |
-| `component()` | `Component` (JSON) |
-
-**Resolvers** are resolved against the command source:
+Everything that knows about the game comes from `fr.fidorial.command.argument.Arguments`:
 
 ```java
-final Player target = context
-        .getArgument("target", PlayerSelectorArgumentResolver.class)
-        .resolve(context.getSource())
-        .getFirst();
+final Arguments arguments = Arguments.arguments();
 ```
+
+| Method | Value you get back |
+| --- | --- |
+| `player()`, `players()` | `PlayerResolver`, `PlayersResolver` (accept selectors such as `@p`, `@a`…) |
+| `entity()`, `entities()` | `EntityResolver`, `EntitiesResolver` |
+| `playerProfiles()` | `PlayerProfilesResolver` (a selector or player names, resolved to profiles) |
+| `blockPosition()`, `columnPosition()`, `position()` | `BlockPositionResolver`, `ColumnPositionResolver`, `PositionResolver` (accept `~ ~1 ~` and `^ ^ ^2`) |
+| `angle()` | `AngleResolver` |
+| `world()` | `World` |
+| `gameMode()` | `GameMode` |
+| `uuid()` | `UUID` |
+| `itemStack()`, `itemPredicate()` | `ItemStack`, `Predicate<ItemStack>` |
+| `component()`, `style()`, `namedColor()`, `hexColor()` | `Component` (JSON), `Style`, `NamedTextColor`, `TextColor` |
+| `bossBarColor()`, `bossBarOverlay()`, `bossBarFlag()` | the matching `BossBar` enum |
+| `integerRange()`, `doubleRange()` | a Guava `Range` (`1..5`, `..10`) |
+| `time()`, `time(min)` | `Integer`, in ticks (`1d`, `5s`, `6t`, `2`) |
+| `duration()` | `Duration` (`1w3d12h`, `30m`) |
+| `key()` | `Key` |
+| `pattern(regex, error)` | `String` matching the pattern |
+| `resource(registry)`, `serverResource(registry)`, `resourceKey(registry)` | an entry of a registry, or its `TypedKey` |
+| `postEffect()`, `nbtPath()` | `Key`, `NbtPath` |
+
+The `filter` overloads of `player(...)`, `entity(...)`… only accept the targets that pass a predicate.
+
+**Resolvers** depend on who runs the command and where; each one has a static helper that reads and
+resolves it in one go:
+
+```java
+final Arguments arguments = Arguments.arguments();
+ctx.server().commands().register(ctx.meta(), Commands.literal("heal")
+        .requires(source -> source.sender().hasPermission("myplugin.heal"))
+        .then(Commands.argument("targets", arguments.players())
+                .executes(context -> {
+                    final List<Player> targets = PlayersResolver.players(context, "targets");
+                    for (final Player target : targets) {
+                        target.execute(() -> target.setHealth(target.maxHealth()));
+                    }
+                    context.getSource().sendMessage(Component.text("Healed " + targets.size() + " player(s)."));
+                    return targets.size();
+                })));
+```
+
+`PlayerResolver.player(context, "target")`, `BlockPositionResolver.blockPosition(context, "pos")`… work
+the same way. The other types are read with `context.getArgument(name, Type.class)`.
+
+### Custom argument types
+
+The client only knows a fixed set of argument types. To parse something of your own while keeping
+the client's highlighting, **map** a native type:
+
+```java
+// A word, turned into a GameMode, with suggestions computed by the server.
+Commands.argument("mode", arguments.map(StringArgumentType.word(),
+        (value, reader) -> GameMode.valueOf(value.toUpperCase(Locale.ROOT)),
+        (context, builder) -> {
+            for (final GameMode mode : GameMode.values()) {
+                builder.suggest(mode.name().toLowerCase(Locale.ROOT));
+            }
+            return builder.buildFuture();
+        }));
+```
+
+`withServerSuggestions(type)` makes the server suggest values for a type you wrote yourself, and
+`withClientSuggestions(type, values)` sends a fixed list for the client to suggest.
 
 ## Permissions
 
@@ -84,7 +143,7 @@ final Player target = context
 show up in completion. With a permission:
 
 ```java
-.requires(source -> source.sender().hasPermission("commands.announce"))
+.requires(source -> source.sender().hasPermission("myplugin.announce"))
 ```
 
 <Aside type="caution" title="Declare your permissions">
@@ -93,7 +152,7 @@ show up in completion. With a permission:
 
 	```json
 	"permissions": {
-	  "commands.announce": {
+	  "myplugin.announce": {
 	    "description": "Make an announcement to the whole server",
 	    "regular": "NOT_SET",
 	    "operator": "TRUE"
@@ -113,7 +172,7 @@ the right thread with `execute(...)`:
 ```java
 private int up(final CommandContext<CommandSource> context, final int blocks) {
     if (!(context.getSource().sender() instanceof final Player player)) {
-        context.getSource().sender().sendMessage(Component.text("Players only."));
+        context.getSource().sendMessage(Component.text("Players only."));
         return 0;
     }
     // Commands run on a virtual thread: hop back onto the player's thread.
@@ -128,11 +187,24 @@ private int up(final CommandContext<CommandSource> context, final int blocks) {
 ```java
 ctx.server().commands().register(ctx.meta(), Commands.literal("up")
         .executes(context -> up(context, 10))
-        .then(Commands.argument("blocks", ArgumentTypes.integer(1, 100))
-                .executes(context -> up(context, context.getArgument("blocks", Integer.class)))));
+        .then(Commands.argument("blocks", IntegerArgumentType.integer(1, 100))
+                .executes(context -> up(context, IntegerArgumentType.getInteger(context, "blocks")))));
 ```
 
 More details in [Threads and regions](/guides/threads/).
+
+## Running a command from code
+
+`dispatchAsync` runs a command line as any source, and tells you whether it worked:
+
+```java
+ctx.server().commands().dispatchAsync(ctx.server().console().commandSource(), "time set day")
+        .thenAccept(done -> ctx.logger().info("Time changed: {}", done));
+```
+
+`dispatchAsyncResult` gives the raw value returned by the command (the number of targets…),
+`offerSuggestions` the completions of a partial line, and `hasCommand("name")` whether a command
+exists.
 
 ## Removing your commands
 
@@ -144,3 +216,6 @@ public void onDisable() {
     ctx.server().commands().unregisterNamespace(ctx.meta());
 }
 ```
+
+`unregister(namespace, alias)` removes a single name. Players see the change right away: their
+command tree is resent.

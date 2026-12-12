@@ -137,7 +137,8 @@ ctx.services().register(PermissionResolver.class, new GroupResolver(groups), thi
 
 - Return `NOT_SET` for whatever you do not handle: the server then falls back to grants and
   declared defaults.
-- Only **one** resolver is consulted, the one with the highest service priority.
+- Only **one** resolver is consulted, the one with the highest service priority (its `weight()` has
+  no effect for now).
 - With `cacheable()` left at `true`, the server remembers each answer until the declared
   permissions change, or until you call `holder.invalidatePermissions()` (which also resends the
   player's commands).
@@ -158,7 +159,10 @@ changing what a player may do.
 | Node | Default | Purpose |
 | --- | --- | --- |
 | `fidorial.command.<name>` | operators | Each [built-in command](/getting-started/server/#built-in-commands): `fidorial.command.gamemode`, `fidorial.command.tps`… |
+| `fidorial.command.tpsbar.others` | operators | Toggle the TPS bar of other players. |
 | `fidorial.command.*`, `fidorial.*` | nobody | Wildcards to grant every command, or every feature. |
 | `minecraft.command.selector` | operators | Use selectors (`@a`, `@p`, `@e`, `@s`) in command arguments. |
-| `spark`, `spark.*` | operators | The built-in spark profiler. |
+| `fidorial.enderchest.rows.one` … `.six`, `fidorial.enderchest.rows.*` | nobody | How many rows of their [ender chest](/guides/items/#ender-chests) a player sees. Granted to nobody, operators included, so that losing the operator status never shrinks an ender chest. |
+| `fidorial.updates.notify` | operators | Be told when joining that a newer Fidorial build is out. |
 | `fidorial.debug.subscriptions` | operators | Client debug renderers. |
+| `spark`, `spark.*` | operators | The built-in spark profiler. |

@@ -1,0 +1,134 @@
+---
+title: Enchantements
+description: Ajouter des enchantements, en Java ou en JSON de data pack, donner des comportements à ceux de vanilla, et enchanter des items depuis le code.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Les enchantements forment un registre piloté par les données, envoyé aux clients comme les biomes : un
+nouvel enchantement apparaît dans la table d'enchantement, sur les enclumes, dans les livres et dans
+`/enchant`, sans mod côté client. Ce qu'il **fait** vient de deux endroits :
+
+- des **composants d'effet**, les effets JSON des data packs vanilla (`minecraft:damage`,
+  `minecraft:post_attack`…), exécutés par le serveur pour ceux qu'il prend en charge ;
+- un **`EnchantmentBehaviour`**, du code Java appelé aux bons moments (coup, blessure, tick,
+  équipement…).
+
+## Un enchantement en Java
+
+Enregistre-le dans le [registre](/fr/guides/registries/) `enchantment`, dans `onLoad()` :
+
+```java
+public static final TypedKey<EnchantmentDefinition> VAMPIRISME =
+        TypedKey.withRegistry(RegistryKey.ENCHANTMENT, "monplugin:vampirisme");
+
+@Override
+public void onLoad(final PluginContext ctx) {
+    final WritableRegistry<EnchantmentDefinition> registre = ctx.server().registries().writable(RegistryKey.ENCHANTMENT);
+    final Enchantments enchantements = ctx.server().registries().enchantments();
+
+    registre.register(enchantements.define(VAMPIRISME)
+            .description(Component.text("Vampirisme", NamedTextColor.DARK_RED))
+            .supportedItemTag(ItemTagKeys.ENCHANTABLE_WEAPON)       // sur quoi il peut aller
+            .primaryItemTag(ItemTagKeys.ENCHANTABLE_SHARP_WEAPON)   // pour quoi la table le propose
+            .maxLevel(3)
+            .weight(2)
+            .anvilCost(4)
+            .minCost(15, 9)
+            .maxCost(65, 9)
+            .slots(EquipmentSlotGroup.MAIN_HAND)
+            .behaviour(new VampirismeBehaviour())
+            .build(), this);
+}
+```
+
+```java
+final class VampirismeBehaviour implements EnchantmentBehaviour {
+
+    @Override
+    public void onAttack(final EnchantedItem item, final LivingEntity victim, final DamageSource source, final float damage) {
+        // Soigne l'attaquant de 10 % des dégâts infligés, par niveau.
+        item.owner().heal(damage * 0.1f * item.level());
+    }
+}
+```
+
+`EnchantedItem` donne l'enchantement, son `level()`, l'`item()`, le `slot()` où il se trouve et son
+`owner()`. Les points d'accroche d'`EnchantmentBehaviour`, tous facultatifs :
+
+| Méthode | Appelée |
+| --- | --- |
+| `modifyDamage(...)` | quand le porteur frappe : renvoie les nouveaux dégâts. |
+| `onAttack(item, victim, source, damage)` | après que le porteur a frappé quelque chose. |
+| `modifyKnockback(...)`, `modifyArmorEffectiveness(...)` | quand le porteur frappe : le recul, la part de l'armure de la victime qui compte. |
+| `modifyProtection(item, source, protection)` | quand le porteur est blessé : les points de protection contre cette source. |
+| `isImmuneTo(item, source)` | quand le porteur est blessé : `true` annule les dégâts. |
+| `onHurt(item, attacker, source, damage)` | après que le porteur a été blessé. |
+| `onTick(item)` | à chaque tick, tant que l'item est porté ou tenu dans une case où l'enchantement agit. |
+| `onEquip(item)`, `onUnequip(item)` | quand l'item entre dans une telle case ou en sort. |
+| `attributeModifiers(item)` | les modificateurs d'attributs accordés tant qu'il est équipé. |
+| `preventsArmorChange(item)`, `preventsDrop(item)` | les malédictions : garder l'item dans sa case, ou le détruire à la mort. |
+
+`effectsJson(...)` sur le constructeur ajoute des composants d'effet vanilla à côté du comportement.
+
+## Un enchantement en JSON de data pack
+
+`registerFromJson` lit le format des data packs vanilla, effets compris :
+
+```java
+registre.registerFromJson(TypedKey.withRegistry(RegistryKey.ENCHANTMENT, "monplugin:glacial"), """
+        {
+          "description": {"text": "Glacial", "color": "aqua"},
+          "supported_items": "#minecraft:enchantable/weapon",
+          "weight": 2,
+          "max_level": 2,
+          "min_cost": {"base": 10, "per_level_above_first": 20},
+          "max_cost": {"base": 60, "per_level_above_first": 20},
+          "anvil_cost": 4,
+          "slots": ["mainhand"],
+          "effects": {
+            "minecraft:post_attack": [{
+              "enchanted": "attacker",
+              "affected": "victim",
+              "effect": {"type": "minecraft:apply_mob_effect", "to_apply": "minecraft:slowness",
+                         "min_duration": 2, "max_duration": 4, "min_amplifier": 0, "max_amplifier": 1}
+            }]
+          }
+        }
+        """, this);
+```
+
+`enchantements.supportedEffectComponents()` liste les composants d'effet que le serveur exécute ; les
+autres sont gardés et envoyés aux clients, mais ne font encore rien.
+
+## Donner un comportement à un enchantement vanilla
+
+`attach` ajoute un comportement à un enchantement qui existe déjà, vanilla compris :
+
+```java
+ctx.server().registries().enchantments().attach(EnchantmentKeys.SHARPNESS, new MonTranchantEnPlus(), this);
+```
+
+## Enchanter depuis le code
+
+```java
+final Enchantments enchantements = ctx.server().registries().enchantments();
+
+ItemStack epee = ItemStack.of(ItemKeys.DIAMOND_SWORD);
+epee = enchantements.enchant(epee, VAMPIRISME, 2);
+epee = enchantements.enchant(epee, EnchantmentKeys.SHARPNESS, 5);
+
+enchantements.level(epee, VAMPIRISME);             // 2
+enchantements.level(player, VAMPIRISME);           // le plus haut niveau parmi ce que le joueur porte ou tient
+enchantements.canEnchant(epee, EnchantmentKeys.SMITE);
+enchantements.areCompatible(EnchantmentKeys.SHARPNESS, EnchantmentKeys.SMITE);
+final ItemStack livre = enchantements.enchantedBook(VAMPIRISME, 3);
+```
+
+Les enchantements d'une pile sont son [data component](/fr/guides/items/#les-data-components)
+`ENCHANTMENTS` (`STORED_ENCHANTMENTS` pour un livre).
+
+<Aside type="note">
+	Tes enchantements, les enchantements vanilla que tu as remplacés et les comportements que tu as
+	greffés sont tous retirés quand ton plugin est désactivé.
+</Aside>

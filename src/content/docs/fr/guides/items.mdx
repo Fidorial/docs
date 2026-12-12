@@ -1,88 +1,120 @@
 ---
 title: Items et inventaires
-description: Construire des piles d'items avec des data components, lire et modifier l'inventaire des joueurs, réagir aux événements d'items.
+description: Construire des piles d'items avec des data components, déclarer tes propres items, lire et modifier les conteneurs, réagir aux événements d'items.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
 ## Les piles d'items
 
-Un `ItemStack` est un record **immuable** : un identifiant d'item, une quantité, et des **data
-components** (nom personnalisé, lore, durabilité…). Chaque « modification » renvoie une nouvelle pile.
+Un `ItemStack` est un record **immuable** : une clé d'item, une quantité, et des **data components**
+(nom personnalisé, description, durabilité…). Chaque « modification » renvoie une nouvelle pile.
 
 ```java
-final ItemStack diamants = ItemStack.of(ItemKeys.DIAMOND.key(), 16);
-final ItemStack pomme = ItemStack.of(Key.key("apple"));     // quantité 1
+final ItemStack diamants = ItemStack.of(ItemKeys.DIAMOND, 16);
+final ItemStack pomme = ItemStack.of(ItemKeys.APPLE);     // quantité 1
 
-final ItemStack epee = ItemStack.builder(ItemKeys.NETHERITE_SWORD.key())
+final ItemStack epee = ItemStack.builder(ItemKeys.NETHERITE_SWORD)
         .set(DataComponentTypes.CUSTOM_NAME, Component.text("Croc de Fidorial", NamedTextColor.LIGHT_PURPLE)
                 .decoration(TextDecoration.ITALIC, false))
         .set(DataComponentTypes.LORE, ItemLore.of(
                 Component.text("Forgée dans les profondeurs du Nether.")))
         .set(DataComponentTypes.MAX_DAMAGE, 250)
+        .set(DataComponentTypes.ENCHANTMENT_GLINT_OVERRIDE, true)
         .build();
 ```
 
+Les clés d'items sont des `TypedKey<Item>`, générées pour chaque item vanilla dans
+`fr.fidorial.registry.keys.ItemKeys`.
+
 <Aside type="caution" title="Garde le résultat">
-	Comme une pile ne change jamais, `stack.edit(...)`, `with(...)` ou `withCount(...)` seul ne fait
-	rien de visible : utilise la pile renvoyée.
+	Comme une pile ne change jamais, `stack.edit(...)`, `with(...)` ou `withCount(...)` tout seul ne
+	fait rien de visible : utilise la pile renvoyée.
 
 	```java
-	tenu.with(DataComponentTypes.DAMAGE, 10);          // perdu
-	tenu = tenu.with(DataComponentTypes.DAMAGE, 10);   // conservé
+	enMain.with(DataComponentTypes.DAMAGE, 10);          // perdu
+	enMain = enMain.with(DataComponentTypes.DAMAGE, 10); // gardé
 	```
 </Aside>
 
 ### Les data components
 
-Les composants supportés sont dans `DataComponentTypes` :
+Les composants pris en charge sont dans `DataComponentTypes` :
 
 | Composant | Type | Rôle |
 | --- | --- | --- |
-| `CUSTOM_NAME` | `Component` | Nom donné par un joueur ou un plugin (en italique sauf si tu le désactives). |
+| `CUSTOM_NAME` | `Component` | Nom donné par un joueur ou un plugin (affiché en italique sauf si tu le désactives). |
 | `ITEM_NAME` | `Component` | Nom par défaut de l'item, jamais en italique. |
-| `LORE` | `ItemLore` | Lignes sous le nom. |
+| `LORE` | `ItemLore` | Les lignes sous le nom. |
 | `DAMAGE`, `MAX_DAMAGE` | `Integer` | Usure et durabilité. |
-| `MAX_STACK_SIZE` | `Integer` | Combien tiennent dans un emplacement. |
-| `ITEM_MODEL` | `Key` | Modèle utilisé par le client, pour les resource packs. |
-| `ATTACK_ANIMATION`, `INTERACT_ANIMATION` | `SwingAnimation` | Animation du bras en frappant ou en utilisant. |
+| `MAX_STACK_SIZE` | `Integer` | Combien en tiennent dans une case. |
+| `ITEM_MODEL` | `Key` | Le modèle utilisé par le client, pour les resource packs. |
+| `ENCHANTMENTS`, `STORED_ENCHANTMENTS` | `ItemEnchantments` | Les enchantements de l'item, ou rangés dans un livre enchanté. Voir [Enchantements](/fr/guides/enchantments/). |
+| `ENCHANTMENT_GLINT_OVERRIDE` | `Boolean` | Forcer la brillance d'enchantement, ou la retirer. |
+| `ATTACK_ANIMATION`, `INTERACT_ANIMATION` | `SwingAnimation` | L'animation du bras en frappant ou en utilisant. |
+| `WRITTEN_BOOK_CONTENT` | `WrittenBookContent` | Titre, auteur et pages d'un livre écrit. |
+| `SUSPICIOUS_STEW_EFFECTS` | `SuspiciousStewEffects` | Les effets d'un ragoût suspect. |
+| `DISPENSE_BEHAVIOR` | `Key` | Ce qu'un distributeur fait de l'item (une entrée du registre `dispense_behavior`). |
 | `MAP_ID`, `MAP_DECORATIONS` | `Integer`, `MapItemDecorations` | Pour les items `filled_map`, voir [Cartes](/fr/guides/maps/). |
 
 On les lit avec `get` (ou `getOrDefault`), on les change avec `edit` :
 
 ```java
-final Component nom = pile.get(DataComponentTypes.CUSTOM_NAME);                // null si absent
-final int usure = pile.getOrDefault(DataComponentTypes.DAMAGE, 0);
+final Component nom = stack.get(DataComponentTypes.CUSTOM_NAME);              // null si absent
+final int usure = stack.getOrDefault(DataComponentTypes.DAMAGE, 0);
 
-final ItemStack usee = pile.edit(components ->
+final ItemStack abime = stack.edit(components ->
         components.set(DataComponentTypes.DAMAGE, usure + 1));
 
-final ItemStack simple = pile.without(DataComponentTypes.CUSTOM_NAME);
+final ItemStack simple = stack.without(DataComponentTypes.CUSTOM_NAME);
 ```
 
-`isSimilar(autre)` compare deux piles sans leur quantité ; `isEmpty()` vaut vrai pour l'air ou une
-quantité de 0. `ItemStack.EMPTY` représente un emplacement vide.
+`isSimilar(autre)` compare deux piles sans tenir compte de la quantité ; `isEmpty()` est vrai pour de
+l'air ou une quantité de 0. `ItemStack.EMPTY` représente une case vide.
+
+## Tes propres items
+
+Le client ne connaît que les items vanilla : un nouvel item **ressemble** donc à un item vanilla (son
+`networkType`), tandis que le serveur garde sa propre clé et ses composants par défaut. Déclare-le dans
+`onLoad()` :
+
+```java
+public static final TypedKey<Item> RUBIS = TypedKey.withRegistry(RegistryKey.ITEM, "monplugin:rubis");
+
+@Override
+public void onLoad(final PluginContext ctx) {
+    ctx.server().registries().items().register(ItemDefinition.builder(RUBIS, ItemKeys.EMERALD)
+            .set(DataComponentTypes.ITEM_NAME, Component.text("Rubis"))
+            .set(DataComponentTypes.MAX_STACK_SIZE, 64)
+            .set(DataComponentTypes.ITEM_MODEL, Key.key("monplugin", "rubis"))   // dessiné par ton resource pack
+            .build(), this);
+}
+```
+
+`registries().items().create(RUBIS, 16)` en fait une pile. Un nouvel item s'empile à 1 par défaut, et un
+item qui s'empile ne peut pas avoir de durabilité. Les items ne sont **pas** retirés automatiquement :
+appelle `registries().items().unregisterAll(this)` dans `onDisable()`.
 
 ## L'inventaire du joueur
 
-`player.inventory()` est un conteneur de 46 emplacements, numérotés comme en vanilla :
+`player.inventory()` est un conteneur de 46 cases, numérotées comme dans vanilla :
 
-| Emplacements | Contenu |
+| Cases | Contenu |
 | --- | --- |
 | `0`–`8` | Barre d'action (`HOTBAR_START`, `HOTBAR_SIZE`) |
 | `9`–`35` | Inventaire principal (`MAIN_START`) |
 | `36`, `37`, `38`, `39` | Pieds, jambes, torse, tête (`FEET`, `LEGS`, `CHEST`, `HEAD`) |
-| `40` | Seconde main (`OFF_HAND`) |
+| `40` | Main secondaire (`OFF_HAND`) |
 
 ```java
 player.execute(() -> {
     final PlayerInventory inventaire = player.inventory();
 
-    final int libre = inventaire.firstEmpty();        // -1 si plein
+    final int libre = inventaire.firstEmpty();        // -1 quand il est plein
     if (libre >= 0) {
-        inventaire.set(libre, ItemStack.of(ItemKeys.BREAD.key(), 8));
+        inventaire.set(libre, ItemStack.of(ItemKeys.BREAD, 8));
     }
-    inventaire.set(PlayerInventory.HEAD, ItemStack.of(ItemKeys.GOLDEN_HELMET.key()));
+    inventaire.set(PlayerInventory.HEAD, ItemStack.of(ItemKeys.GOLDEN_HELMET));
 
     player.updateInventory();                         // envoyer les changements au client
 });
@@ -90,32 +122,60 @@ player.execute(() -> {
 
 <Aside type="note">
 	Le serveur ne renvoie pas l'inventaire après un `set` : appelle `player.updateInventory()` une fois
-	tes changements faits, sinon le client continue d'afficher l'ancien contenu.
+	tes changements faits, sinon le client garde l'ancien contenu à l'écran.
 </Aside>
 
-`player.heldItem()` et `player.setHeldItem(pile)` agissent sur l'emplacement sélectionné de la
-barre d'action (`selectedSlot()`). `player.enderChest()` est un conteneur de 27 emplacements avec
-les mêmes méthodes.
+`player.heldItem()` et `player.setHeldItem(stack)` travaillent sur la case sélectionnée de la barre
+d'action (`selectedSlot()`).
 
-Les inventaires sont sauvegardés par les [services](/fr/guides/services/)
-`PlayerInventoryStorage` et `PlayerEnderChestStorage`, que tu peux remplacer pour les stocker
-ailleurs.
+### Les coffres de l'Ender
+
+`player.enderChest()` contient jusqu'à 6 rangées de 9 cases. Le nombre de rangées qu'un joueur **voit**
+se choisit par permission : `fidorial.enderchest.rows.one` à `fidorial.enderchest.rows.six` (accordées à
+personne par défaut, opérateurs compris), ou `ender-chest.default-rows` dans la
+[configuration](/fr/reference/configuration/#ender-chest) pour les joueurs qui n'en ont aucune.
+`player.enderChestRows()` donne le nombre actuel.
+
+Les inventaires et les coffres de l'Ender sont sauvegardés par les
+[services](/fr/guides/services/#remplaçables) `PlayerInventoryStorage` et `PlayerEnderChestStorage`, que
+tu peux remplacer pour les stocker ailleurs.
+
+## Les conteneurs de blocs
+
+Un monde te donne le conteneur d'un bloc, s'il y en a un :
+
+```java
+world.chestAt(pos).ifPresent(coffre -> coffre.set(0, ItemStack.of(ItemKeys.DIAMOND)));
+world.barrelAt(pos);       // rows() entre 1 et 6, réglé par monde (blocks.barrel.rows)
+world.hopperAt(pos);       // transferCooldown(), setTransferCooldown(ticks)
+world.dispenserAt(pos);    // isDropper()
+```
+
+Ce sont tous des `BlockInventory` : `world()`, `position()`, `customName()`, `lootTable()`… Un coffre
+réuni en grand coffre donne la paire avec `doubleChest()`. Comme pour tout bloc, modifie-les depuis le
+thread de leur région.
 
 ## Les événements d'items
 
 | Événement | Annulable | Quand |
 | --- | :---: | --- |
-| `PlayerUseItemEvent` | ✔ | Clic droit avec un item dans le vide. `hand()` dit quelle main, `item()` ce qu'elle tient. |
-| `PlayerDropItemEvent` | ✔ | Le joueur jette l'item tenu (`wholeStack()` pour Ctrl+Q). |
-| `PlayerSwapHandItemsEvent` | ✔ | Le joueur échange main principale et seconde main (F). |
-| `PlayerItemHeldEvent` | ✔ | Le joueur sélectionne un autre emplacement de la barre (`previousSlot()`, `newSlot()`). |
+| `PlayerUseItemEvent` | ✔ | Clic droit avec un item, dans le vide. `hand()` dit quelle main, `item()` ce qu'elle tient. |
+| `PlayerDropItemEvent` | ✔ | Le joueur jette l'item en main (`wholeStack()` pour Ctrl+Q). |
+| `PlayerPickupItemEvent` | ✔ | Le joueur passe sur un item au sol. |
+| `PlayerSwapHandItemsEvent` | ✔ | Le joueur échange main principale et main secondaire (F). |
+| `PlayerItemHeldEvent` | ✔ | Le joueur sélectionne une autre case de la barre d'action (`previousSlot()`, `newSlot()`). |
+| `PlayerOpenInventoryEvent` | ✔ | Une fenêtre s'ouvre par-dessus l'inventaire : coffre, établi, coffre de l'Ender… |
+| `PlayerPrepareCraftEvent` | | La grille de craft change, une fois la recette correspondante connue. |
+| `PlayerCraftItemEvent` | ✔ | Le joueur prend le résultat d'un craft. Voir [Recettes](/fr/guides/recipes/). |
+| `HopperMoveItemEvent`, `HopperPickupItemEvent` | ✔ | Un entonnoir déplace ou ramasse des items. |
+| `BlockDispenseEvent` | ✔ | Un distributeur ou un dropper agit avec un item. |
 
 Par exemple, une « baguette de téléportation » :
 
 ```java
 ctx.events().subscribe(PlayerUseItemEvent.class, event -> {
     final ItemStack item = event.item();
-    if (!item.id().equals(ItemKeys.BLAZE_ROD.key())
+    if (!item.id().equals(ItemKeys.BLAZE_ROD)
             || !Component.text("Baguette").equals(item.get(DataComponentTypes.CUSTOM_NAME))) {
         return;
     }
@@ -125,5 +185,5 @@ ctx.events().subscribe(PlayerUseItemEvent.class, event -> {
 });
 ```
 
-`PlayerUseItemEvent`, `PlayerDropItemEvent` et `PlayerSwapHandItemsEvent` sont publiés sur le
-thread de la région du joueur : tu peux modifier le joueur directement dans le listener.
+Ces événements sont publiés sur le thread de la région du joueur (ou du bloc) : tu peux donc modifier
+le joueur ou le conteneur directement dans le listener.

@@ -1,0 +1,123 @@
+---
+title: Portals
+description: Follow and cancel what portals do, build portal types of your own, and replace the portal engine.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Each kind of portal is a **`PortalType`**: which blocks it is made of, how its frame is built and
+opened, which world it leads to, and where an entity comes out there. The server registers its own,
+the Nether portal (`fidorial:nether`) and the End portal (`fidorial:end`), built exactly as a plugin
+would; plugins register theirs in the `PortalRegistry`.
+
+The blocks and items the built-in portals accept are tags of the `fidorial` namespace
+(`fidorial:portals/nether`…): a data pack changes what makes them up through those tags.
+
+## Portal events
+
+Every portal event carries the `type()` of its portal, so that a listener tells the kinds of portals
+apart.
+
+| Event | | Posted when… |
+| --- | :---: | --- |
+| `PortalOpenEvent` | ✔ | a frame is about to open: `opener()`, `blocks()` that change. |
+| `PortalFrameFillEvent` | ✔ | a block of a frame is about to be completed (an eye of ender in an end portal frame). |
+| `PortalCloseEvent` | ✔ | a portal is about to close, before any block is removed: `cause()`. |
+| `PortalExitCreateEvent` | ✔ | the exit a traveller needs is about to be built on the other side. |
+| `EntityPortalEnterEvent` | ✔ | an entity steps into a portal. |
+| `EntityPortalReadyEvent` | ✔ | an entity waited long enough and is about to travel. |
+| `EntityPortalTeleportEvent` | ✔ | the exit of a traveller is known, right before it is moved. |
+| `EntityPortalExitEvent` | | the entity came out on the other side, on the thread owning it there. |
+| `EntityPortalLeaveEvent` | | an entity stepped out of a portal without travelling. |
+| `PlayerCreditsEvent` | ✔ | the credits are about to roll for a player. |
+
+```java
+// Only players holding the permission may travel.
+ctx.events().subscribe(EntityPortalReadyEvent.class, event -> {
+    if (event.entity() instanceof final Player player && !player.hasPermission("myplugin.portals")) {
+        event.setCancelled(true);
+    }
+});
+```
+
+## A portal type of your own
+
+`portals.builder(key)` puts a type together out of the pieces the server provides. This one is a
+frame of crying obsidian, up to three blocks wide and high, opened with an amethyst shard, that sends
+whoever stands in it back to their spawn in the overworld:
+
+```java
+@Override
+public void onEnable() {
+    final PortalRegistry portals = ctx.server().registries().portals();
+    final BlockData air = Objects.requireNonNull(Blocks.data("minecraft:air"));
+    final BlockData gateway = Objects.requireNonNull(Blocks.data("minecraft:end_gateway"));
+
+    final PortalType home = portals.builder(Key.key("myplugin", "home_portal"))
+            .portalBlocks(BlockTypeKeys.END_GATEWAY)          // what an entity stands in
+            .closedBlock(air)                                 // what the portal leaves once closed
+            .frame(frame -> frame
+                    .blocks(BlockTypeKeys.CRYING_OBSIDIAN)
+                    .replaceable(BlockTypeTagKeys.AIR)
+                    .width(1, 3)
+                    .height(2, 3)
+                    .portal(gateway)
+                    .closesWithFrame(true))
+            .ignition(ignition -> ignition.item(ItemKeys.AMETHYST_SHARD,
+                    SoundEventKeys.BLOCK_AMETHYST_BLOCK_CHIME, 0.9f, 1.1f, false))
+            .link(link -> link.to(Key.key("minecraft", "overworld")).exit(PortalType.Builder.Exit::spawn))
+            .transitionTime(entity -> entity instanceof Player ? 20 : 0)   // ticks to wait inside
+            .cooldown(entity -> entity instanceof Player ? 40 : 300)
+            .build();
+    portals.register(home, this);
+}
+```
+
+What a type is made of:
+
+| Builder method | Purpose |
+| --- | --- |
+| `portalBlocks(...)`, `closedBlock(...)`, `inside(...)` | The portal blocks, what they leave behind once closed, and the part of them an entity must touch. |
+| `frame(...)` | An upright **rectangle** of any size within bounds, edged by frame blocks (like the Nether portal). |
+| `pattern(...)` | Or a fixed **grid** of blocks, laid flat or upright (like the End portal). |
+| `ignition(...)` | The items and blocks that open an empty frame. |
+| `filling(...)` | The items completing the blocks of a frame one at a time. |
+| `link(...)` | From which worlds the portal leads to which, and whether the credits roll on the way. |
+| `exit(...)`, `link(… .exit(...))` | Where the traveller comes out: `linkedPortal(...)` (a portal of the same type near the matching point, built when missing), `fixedPoint(...)` (a set point, on a platform), or `spawn()`. |
+| `transitionTime(...)`, `cooldown(...)` | How long an entity waits inside, and before it can travel again. |
+| `openEffect(...)`, `arrivalEffect(...)`, `arrivalTicket(...)` | Effects of an opening and of an arrival, and how long the arrival keeps chunks loaded. |
+
+Every set of blocks or items is given as a tag, or one block or item at a time. A plugin needing more
+implements `PortalType` itself. Types registered with your plugin as their owner are removed when it
+is disabled; registering a type under a key that exists (a built-in one included) takes its place
+until then.
+
+`portals.type(key)`, `portals.types()` and `portals.typeOf(block)` read the types in effect.
+
+## Linking to a world of your own
+
+A portal leading to a world your plugin creates links to its key; create the world once the server
+has started (see [Worlds and generation](/guides/worlds/#creating-a-world)):
+
+```java
+.link(link -> link.from(Key.key("myplugin", "aether")).to(Key.key("minecraft", "overworld")))
+.link(link -> link.to(Key.key("myplugin", "aether")))
+.exit(exit -> exit.linkedPortal(portal -> portal.searchRadius(128)))
+```
+
+## The portal engine
+
+Opening and closing portals, finding frames, and sending entities through them is the `PortalEngine`
+[service](/guides/services/#replaceable). Besides replacing or wrapping it, a plugin can call it
+directly:
+
+```java
+final PortalEngine engine = ctx.services().get(PortalEngine.class);
+engine.findFrame(world, pos).ifPresent(frame -> engine.open(frame, player));   // open a frame
+engine.travel(player, portalPos);                                              // send through now
+```
+
+<Aside type="note">
+	Like everything that changes blocks or entities, call it from the thread of their
+	[region](/guides/threads/).
+</Aside>

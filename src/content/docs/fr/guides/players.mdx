@@ -1,50 +1,50 @@
 ---
 title: Joueurs et entités
-description: Trouver les joueurs, leur parler, modifier leur état, les téléporter, et gérer les joueurs hors ligne et les bannissements.
+description: Trouver les joueurs, leur parler, changer leur état, les téléporter, et gérer les joueurs hors ligne et les bannissements.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-Un `Player` est une `LivingEntity` (vie, effets…), un `CommandSender` (permissions) et une
-`Audience` Adventure (messages, titres, sons). Cette page passe en revue ce dont tu te serviras le
-plus souvent.
+Un `Player` est une `LivingEntity` (vie, effets…), un `CommandSender` (permissions) et une `Audience`
+Adventure (messages, titres, sons). Cette page passe en revue ce dont tu te serviras le plus.
 
 ## Trouver les joueurs
 
 Tout part de `ctx.server().players()` :
 
 ```java
-final PlayerManager joueurs = ctx.server().players();
+final PlayerManager players = ctx.server().players();
 
-joueurs.online();                 // tous les joueurs connectés
-joueurs.count();
-joueurs.get("Steve");             // Optional, insensible à la casse
-joueurs.get(uuid);                // Optional
+players.online();                 // tous les joueurs connectés
+players.count();
+players.get("Steve");             // Optional, sans tenir compte de la casse
+players.get(uuid);                // Optional
 ```
 
 <Aside type="caution" title="Ne garde pas les objets Player">
 	Un `Player` n'est garanti valide que pendant l'appel qui te l'a donné (un événement, une
-	commande…). Quand un joueur repasse en phase de configuration (`player.enterConfigurationPhase()`),
-	le serveur jette l'objet et en crée un nouveau. Stocke l'**UUID**, et récupère le joueur avec
-	`players().get(uuid)` quand tu en as besoin.
+	commande…). Quand un joueur repasse par la phase de configuration (`player.enterConfigurationPhase()`,
+	un nouveau monde créé, un registre modifié alors que des joueurs sont connectés), le serveur retire
+	l'objet et en crée un nouveau, en publiant `PlayerQuitEvent` puis de nouveau `PlayerJoinEvent`. Garde
+	l'**UUID**, et récupère le joueur avec `players().get(uuid)` quand tu en as besoin.
 </Aside>
 
 ## Parler aux joueurs
 
-Fidorial utilise [Adventure](https://docs.advntr.dev/) pour tout le texte. Un joueur, un monde et
-le serveur sont tous des audiences : envoyer au serveur touche tous les joueurs, envoyer à un monde
-touche les joueurs qui s'y trouvent.
+Fidorial utilise [Adventure](https://docs.advntr.dev/) pour tout le texte. Un joueur, un monde et le
+serveur sont tous des audiences : envoyer au serveur touche tous les joueurs, envoyer à un monde touche
+les joueurs qui s'y trouvent.
 
 ```java
 player.sendMessage(Component.text("Salut !", NamedTextColor.GOLD));
-player.sendActionBar(Component.text("Regarde en l'air"));
+player.sendActionBar(Component.text("Regarde en haut"));
 player.showTitle(Title.title(Component.text("Bienvenue"), Component.text("sur le serveur")));
 player.playSound(Sound.sound(Key.key("entity.experience_orb.pickup"), Sound.Source.PLAYER, 1f, 1f));
 
 ctx.server().sendMessage(Component.text("À tout le monde"));
 ```
 
-Les boss bars fonctionnent pareil, avec `BossBar.bossBar(...)` et `player.showBossBar(bar)`.
+Les boss bars marchent pareil, avec `BossBar.bossBar(...)` et `player.showBossBar(bar)`.
 
 [MiniMessage](https://docs.advntr.dev/minimessage/) est disponible pour transformer une chaîne en
 composant :
@@ -53,11 +53,14 @@ composant :
 player.sendMessage(MiniMessage.miniMessage().deserialize("<rainbow>Fidorial</rainbow> te salue"));
 ```
 
+Les composants traduisibles sont traduits dans la langue de chaque joueur : voir
+[Chat et liste des serveurs](/fr/guides/chat/#les-traductions).
+
 ## Modifier un joueur
 
-Comme pour toute entité : **lecture libre, modification depuis le bon thread**. La plupart du temps
-tu y es déjà (événements de blocs, `PlayerJoinEvent`…) ; sinon, passe par `player.execute(...)`
-(voir [Threads et régions](/fr/guides/threads/)).
+Comme pour toute entité, **lis librement, modifie depuis le bon thread**. La plupart du temps tu y es
+déjà (événements de blocs, `PlayerJoinEvent`…) ; sinon passe par `player.execute(...)` (voir
+[Threads et régions](/fr/guides/threads/)).
 
 ```java
 player.execute(() -> {
@@ -65,37 +68,42 @@ player.execute(() -> {
     player.heal(4f);                                  // en demi-cœurs
     player.setFireTicks(0);
     player.addEffect(ctx.server().registries().effects()
-            .instance(MobEffectKeys.SPEED, 20 * 30, 1)); // 30 s de Vitesse II
-    player.setAttributeBase(AttributeKeys.SCALE.key(), 1.5);
+            .instance(MobEffectKeys.SPEED, 20 * 30, 1)); // 30 s de Rapidité II
+    player.setAttributeBase(AttributeKeys.SCALE, 1.5);
+    player.giveExperienceLevels(5);
 });
 ```
 
 | Méthode | Rôle |
 | --- | --- |
-| `health()`, `setHealth(f)`, `maxHealth()`, `heal(f)` | La vie, en demi-cœurs. |
-| `damage(source, montant)`, `kill(tueur)` | Blesser ou tuer en passant par les règles de combat (armure, événements…). |
-| `addEffect(...)`, `effect(type)`, `removeEffect(type)`, `clearEffects()` | Effets de potion. |
-| `gameMode()`, `setGameMode(mode)` | Mode de jeu. |
-| `setAttributeBase(clé, valeur)`, `resetAttributeBase(clé)` | Valeur de base d'un attribut (`AttributeKeys`). |
-| `respawnPoint()`, `setRespawnPoint(...)`, `respawn()` | Point de réapparition ; forcer la réapparition depuis l'écran de mort. |
-| `inventory()`, `enderChest()`, `heldItem()` | Voir [Items et inventaires](/fr/guides/items/). |
-| `input()` | Touches actuellement enfoncées (avancer, sauter, s'accroupir…). |
-| `ping()`, `address()`, `profile()` | Infos de connexion. |
-| `kick(raison)` | Déconnecter le joueur. |
-| `isOperator()`, `setOperator(b)` | Statut d'opérateur (enregistré dans `ops.json`). |
+| `health()`, `setHealth(f)`, `maxHealth()`, `heal(f)`, `absorptionAmount()` | La vie, en demi-cœurs. |
+| `damage(source, amount)`, `kill(killer)` | Blesser ou tuer en passant par le [service de combat](/fr/guides/services/#remplaçable-en-partie) (armure, événements…). |
+| `addEffect(...)`, `effect(type)`, `hasEffect(type)`, `removeEffect(type)`, `clearEffects()` | Les effets de potion. |
+| `gameMode()`, `setGameMode(mode)` | Le mode de jeu. |
+| `abilities()`, `setAbilities(...)` | Vol, vitesse de vol et de marche, invulnérabilité… |
+| `attributeValue(key)`, `setAttributeBase(key, value)`, `resetAttributeBase(key)` | Les attributs (`AttributeKeys`). |
+| `experienceLevel()`, `giveExperience(points)`, `giveExperienceLevels(n)`, `setExperience(level, progress)` | L'expérience. |
+| `respawnPoint()`, `setRespawnPoint(...)`, `respawn()` | Le point de réapparition ; forcer la réapparition depuis l'écran de mort. |
+| `inventory()`, `enderChest()`, `heldItem()`, `equipment(slot)` | Voir [Items et inventaires](/fr/guides/items/). |
+| `input()` | Les touches enfoncées en ce moment (avancer, sauter, s'accroupir…). |
+| `ping()`, `address()`, `profile()`, `clientBrand()` | Les infos de connexion. |
+| `activePostEffects()`, `activatePostEffect(key)`, `clearActivePostEffects()` | Les post-effets (shaders de resource pack). |
+| `kick(reason)`, `transfer(host, port)` | Déconnecter le joueur, ou l'envoyer vers un autre serveur ([guide](/fr/guides/messaging/#les-transferts)). |
+| `isOperator()`, `setOperator(b)` | Le statut d'opérateur (sauvegardé dans `ops.json`). |
 
 Les clés des effets, attributs, items, blocs, sons… vanilla sont générées dans
-`fr.fidorial.registry.keys` (`MobEffectKeys`, `AttributeKeys`, `ItemKeys`, `BlockTypeKeys`…).
+`fr.fidorial.registry.keys` (`MobEffectKeys`, `AttributeKeys`, `ItemKeys`, `BlockTypeKeys`…). Ce sont des
+`TypedKey`, liées à leur registre.
 
 ## Téléporter
 
-`teleport` renvoie un `CompletableFuture<Boolean>` : le déplacement se fait sur les threads de
-région, et le future te dit s'il a abouti.
+`teleport` renvoie un `CompletableFuture<Boolean>` : le déplacement se fait sur les threads des
+régions, et le future te dit s'il a abouti.
 
 ```java
-final World monde = ctx.server().worlds().get(Key.key("overworld")).orElseThrow();
+final World world = ctx.server().worlds().get(Key.key("overworld")).orElseThrow();
 
-player.teleport(Location.of(monde, 0.5, 100, 0.5))
+player.teleport(Location.of(world, 0.5, 100, 0.5))
         .thenAccept(ok -> {
             if (!ok) {
                 ctx.logger().warn("Impossible de téléporter {}", player.name());
@@ -106,40 +114,48 @@ player.teleport(autreJoueur);   // vers une autre entité
 ```
 
 `player.location()` donne la position actuelle (avec le monde, le yaw et le pitch) ;
-`location().blockX()`, `blockY()`, `blockZ()` l'arrondissent au bloc.
+`location().blockX()`, `blockY()`, `blockZ()` l'arrondissent au bloc, `location().chunk()` donne son
+chunk.
 
 ## Les autres entités
 
 Un monde liste ses entités, et le registre des mobs en fait apparaître de nouvelles :
 
 ```java
-for (final Entity entite : monde.entities()) {
-    if (entite instanceof final LivingEntity vivante && vivante.isAlive()) {
+for (final Entity entity : world.entities()) {
+    if (entity instanceof final LivingEntity living && living.isAlive()) {
         // ...
     }
 }
 
-monde.entity(uuid);   // Optional
+world.entity(uuid);   // Optional
 
 // /summon marche aussi avec les mobs de plugins : voir « Mobs et effets personnalisés ».
-ctx.server().registries().mobs().spawn(Key.key("cow"), player.location());
+ctx.server().registries().mobs().spawn(EntityTypeKeys.COW, player.location());
 ```
 
-## Joueurs hors ligne
+`world.dropItem(location, stack)` et `world.dropExperience(location, amount)` font tomber des items et
+des orbes d'expérience.
+
+## Les joueurs hors ligne
 
 `players().offline()` connaît tous les joueurs déjà venus, même déconnectés :
 
 ```java
-final OfflinePlayerManager horsLigne = ctx.server().players().offline();
+final OfflinePlayerManager offline = ctx.server().players().offline();
 
-horsLigne.cached("Steve");          // Optional, depuis le cache local uniquement
-horsLigne.isOperator(uuid);
-horsLigne.setOperator(uuid, true);
+offline.cached("Steve");          // Optional, depuis le cache local seulement
+offline.isOperator(uuid);
+offline.setOperator(uuid, true);
 
-// Un pseudo que le serveur n'a jamais vu : on demande à Mojang, donc c'est asynchrone.
-horsLigne.lookup("Notch").thenAccept(trouve ->
-        trouve.ifPresent(p -> ctx.logger().info("{} est {}", p.name().orElse("?"), p.uuid())));
+// Un nom que le serveur n'a jamais vu : on demande à Mojang, c'est donc asynchrone.
+offline.lookup("Notch").thenAccept(found ->
+        found.ifPresent(p -> ctx.logger().info("{} est {}", p.name().orElse("?"), p.uuid())));
 ```
+
+Un `OfflinePlayer` dit aussi quand le joueur a été vu pour la première et la dernière fois, s'il est
+banni ou dans la whitelist, et `snapshot()` lit son mode de jeu, son inventaire et son coffre de
+l'Ender, depuis le joueur connecté ou depuis la sauvegarde.
 
 ## Bannissements et whitelist
 
@@ -149,7 +165,7 @@ final BanManager bans = ctx.server().players().bans();
 final BanEntry.Profile ban = BanEntry.Profile.lasting(
         player.uuid(), player.name(),
         Component.text("Grief"),
-        null,                         // qui bannit (un UUID), null pour la console ou un plugin
+        null,                         // qui a banni (un UUID), null pour la console ou un plugin
         Duration.ofDays(3));
 bans.ban(ban);
 player.kick(bans.disconnectMessage(ban));   // bannir n'expulse pas tout seul
@@ -158,9 +174,9 @@ bans.isBanned(uuid);
 bans.pardon(uuid);
 ```
 
-La whitelist est dans `players().whitelist()` : `enabled(true)`, `add(uuid, pseudo)`,
-`remove(uuid)`, `contains(uuid)`. Les deux sont enregistrés dans `banned-players.json`,
-`banned-ips.json` et `whitelist.json`.
+Les adresses se bannissent de la même façon, avec `BanEntry.Address`. La whitelist se trouve dans
+`players().whitelist()` : `enabled(true)`, `add(uuid, name)`, `remove(uuid)`, `contains(uuid)`. Le tout
+est sauvegardé dans `banned-players.json`, `banned-ips.json` et `whitelist.json`.
 
 Pour refuser quelqu'un à la connexion pour tes propres raisons, utilise
 [`PlayerLoginAttemptEvent`](/fr/guides/events/#refuser-une-connexion).

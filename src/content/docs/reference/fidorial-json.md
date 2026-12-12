@@ -45,15 +45,15 @@ Every plugin contains a `fidorial.json` file **at the root of its jar**. A jar d
 | `version`      |    ✔    | text          | Display version. No format enforced.                                                                                                                                         |
 | `main`         |    ✔    | text          | Fully qualified name of the class implementing `Plugin`. It needs a public no-argument constructor.                                                                          |
 | `authors`      |          | list of text  | The authors.                                                                                                                                                                 |
-| `depends`      |          | list of `id`s | Plugins to load and enable **before** this one.                                                                                                                              |
+| `depends`      |          | list of `id`s | Plugins to load and enable **before** this one. Their classes become visible to this plugin.                                                                                 |
 | `permissions`  |          | object        | Permissions declared by the plugin (see below).                                                                                                                              |
 | `repositories` |          | list of URLs  | Maven repositories to download the plugin's libraries from (advanced, see below).                                                                                            |
 
 Missing fields are read as empty lists or objects.
 
 :::caution
-For now, a missing required field (`main`, for instance) **prevents the server from starting**,
-instead of only skipping that plugin. Double-check the four required fields.
+A missing required field, or a file that is not valid JSON, makes the server **skip the plugin**, with
+an error in the console. `/plugins <file name>` shows the reason. Unknown fields are ignored.
 :::
 
 ## Dependencies
@@ -62,8 +62,11 @@ instead of only skipping that plugin. Double-check the four required fields.
 - A circular dependency (A depends on B which depends on A) is detected, and the plugin is skipped.
 - Two plugins with the same `id`: the second one is skipped.
 
-`depends` only sets the **loading order**. It does not give access to the other plugin's classes:
-each plugin has its own class loader.
+`depends` sets the **loading order**, and gives access to the classes of the plugins it lists (and of
+their own dependencies): a class is looked up in your jar, then in the server, then in your
+dependencies. That is what lets a plugin offer an API, an event or a
+[service](/guides/services/#your-own-services) to the plugins that depend on it. Without `depends`,
+the classes of other plugins stay out of reach.
 
 ## Permissions
 

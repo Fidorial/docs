@@ -4,7 +4,7 @@ description: Écrire des plugins pour Fidorial, un serveur Minecraft écrit de z
 template: splash
 hero:
   title: Fidorial
-  tagline: Un serveur Minecraft écrit de zéro en Java. Ici, on apprend à le modifier avec des plugins.
+  tagline: Un serveur Minecraft écrit de zéro en Java. Ici, on apprend à le faire tourner, et à le modifier avec des plugins.
   actions:
     - text: Créer un plugin
       link: /fr/getting-started/first-plugin/
@@ -22,35 +22,38 @@ hero:
 import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 
 :::caution[Projet à ses débuts]
-L'API de plugins change encore. Cette documentation suit la branche **dev/26.4**
-(Minecraft 26.4 Snapshot 4, API `0.1.0-SNAPSHOT`) et peut avoir un temps de retard sur le code.
+L'API de plugins change encore. Cette documentation suit la branche **dev/26.4** (Minecraft 26.4,
+protocole 778, API `26.4-build.N+0.1.0`) et peut avoir un temps de retard sur le code.
 :::
 
-## Deux idées à retenir
+## Trois idées à retenir
 
-Fidorial n'utilise ni Forge, ni Fabric, ni Mixin. Un plugin agit sur le serveur de deux façons :
+Fidorial n'utilise ni Forge, ni Fabric, ni Mixin. Un plugin agit sur le serveur de trois façons :
 
 <CardGrid>
 	<Card title="Il écoute des événements" icon="random">
-		Un joueur casse un bloc, envoie un message, rejoint le serveur… Le plugin est prévenu et peut
+		Un joueur casse un bloc, un piston bouge, une culture pousse… Le plugin est prévenu et peut
 		modifier ou annuler l'action.
 	</Card>
 	<Card title="Il remplace des services" icon="puzzle">
-		Certaines parties du serveur (génération du monde, sauvegarde des joueurs…) sont des
-		interfaces. Un plugin peut fournir sa propre implémentation.
+		Certaines parties du serveur (génération du monde, sauvegarde des joueurs, redstone, agriculture,
+		portails…) sont des interfaces. Un plugin peut fournir sa propre implémentation.
+	</Card>
+	<Card title="Il remplit des registres" icon="add-document">
+		Biomes, types de dimension, dialogues, types de chat, enchantements, recettes, mobs, effets,
+		types de portail : un plugin ajoute les siens à côté de ceux de vanilla.
 	</Card>
 </CardGrid>
 
-Le monde est découpé en **régions** (32×32 chunks par défaut, réglable), chacune avec son propre thread. C'est ce qui
-rend le serveur multithread, et c'est la principale différence avec Paper ou Spigot quand on écrit
-un plugin : voir [Threads et régions](/fr/guides/threads/).
+Il n'y a pas de thread principal : le monde est tické par **régions**, qui suivent ce qui est chargé,
+chacune sur son propre thread. Voir [Threads et régions](/fr/guides/threads/).
 
 ## Par où commencer
 
 <CardGrid>
 	<LinkCard
 		title="Lancer un serveur"
-		description="Télécharger Fidorial, le démarrer, et s'y retrouver dans ses fichiers."
+		description="Télécharger Fidorial, le démarrer, et s'y retrouver dans ses fichiers et ses commandes."
 		href="/fr/getting-started/server/"
 	/>
 	<LinkCard
@@ -84,17 +87,27 @@ un plugin : voir [Threads et régions](/fr/guides/threads/).
 
 <CardGrid>
 	<LinkCard title="Joueurs et entités" href="/fr/guides/players/" description="Messages, téléportations, effets, bannissements." />
-	<LinkCard title="Items et inventaires" href="/fr/guides/items/" description="Piles d'items, data components, inventaires." />
+	<LinkCard title="Items et inventaires" href="/fr/guides/items/" description="Piles d'items, data components, conteneurs." />
 	<LinkCard title="Permissions" href="/fr/guides/permissions/" description="Nœuds, grants, brancher un gestionnaire de permissions." />
+	<LinkCard title="Mondes et génération" href="/fr/guides/worlds/" description="Créer des mondes, générer le terrain, règles du jeu, heure et météo." />
+	<LinkCard title="Registres" href="/fr/guides/registries/" description="Biomes, types de dimension, tags : compléter les données vanilla." />
 	<LinkCard title="Dialogues" href="/fr/guides/dialogs/" description="Écrans natifs avec boutons et formulaires." />
+	<LinkCard title="Chat et liste des serveurs" href="/fr/guides/chat/" description="Types de chat, traductions, MOTD et icône." />
 	<LinkCard title="Mobs et effets personnalisés" href="/fr/guides/mobs/" description="Nouveaux mobs, objectifs d'IA, effets de potion." />
+	<LinkCard title="Enchantements" href="/fr/guides/enchantments/" description="Nouveaux enchantements, en Java ou en JSON de data pack." />
+	<LinkCard title="Recettes" href="/fr/guides/recipes/" description="Recettes avec forme, sans forme et de transmutation, plusieurs items par case." />
+	<LinkCard title="Redstone" href="/fr/guides/redstone/" description="Signaux, comportements, pistons et moteur de redstone." />
+	<LinkCard title="Agriculture" href="/fr/guides/farming/" description="Sols, plantes, graines et engrais." />
+	<LinkCard title="Portails" href="/fr/guides/portals/" description="Tes propres types de portail, et le moteur des portails." />
 	<LinkCard title="Cartes" href="/fr/guides/maps/" description="Dessin, images, calques par joueur." />
+	<LinkCard title="Messages de plugin et transferts" href="/fr/guides/messaging/" description="Canaux, cookies, envoyer des joueurs vers un autre serveur." />
+	<LinkCard title="Tests de scénario" href="/fr/guides/testing/" description="Tester un plugin contre un vrai serveur." />
 </CardGrid>
 
 ## Liens utiles
 
-- **Code source** : [github.com/Euphillya/Fidorial](https://github.com/Euphillya/Fidorial)
-- **Builds du serveur** : [page de téléchargement](/fr/download/), une liste par branche (une prerelease à chaque push sur une branche `dev/<version>`)
+- **Code source** : [github.com/Fidorial/Fidorial](https://github.com/Fidorial/Fidorial)
+- **Builds du serveur** : [page de téléchargement](/fr/download/), une liste par branche (une pré-release à chaque push sur une branche `dev/<version>`)
 - **Javadoc de l'API** : [javadocs.fidorial.moe](https://javadocs.fidorial.moe)
 - **Discussion** : [Discord](https://discord.gg/uUJQEB7XNN)
 

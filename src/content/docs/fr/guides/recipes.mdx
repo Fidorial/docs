@@ -1,0 +1,113 @@
+---
+title: Recettes
+description: Ajouter des recettes de craft avec forme, sans forme et de transmutation, demander plusieurs items dans une case, retirer des recettes vanilla et suivre les crafts.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Les recettes vivent dans `ctx.server().registries().recipes()`. Le serveur charge les recettes de craft
+vanilla au démarrage ; les plugins ajoutent les leurs, remplacent ou retirent celles de vanilla, et
+suivent ce que craftent les joueurs.
+
+Contrairement à vanilla, où une case de la grille prend toujours un seul item, un **`Ingredient`** peut
+demander plusieurs fois le même item dans une seule case.
+
+## Les recettes avec forme
+
+Les ingrédients doivent respecter une disposition, n'importe où dans la grille :
+
+```java
+final RecipeRegistry recettes = ctx.server().registries().recipes();
+
+recettes.register(ShapedRecipe.builder(Key.key("monplugin", "pioche_compressee"))
+        .pattern("DDD", " S ", " S ")
+        .define('D', Ingredient.of(ItemKeys.DIAMOND_BLOCK).withCount(16))   // 16 blocs par case
+        .define('S', Ingredient.of(ItemKeys.STICK))
+        .result(ItemStack.builder(ItemKeys.NETHERITE_PICKAXE)
+                .set(DataComponentTypes.CUSTOM_NAME, Component.text("Pioche compressée", NamedTextColor.AQUA))
+                .build())
+        .category(CraftingCategory.EQUIPMENT)
+        .build(), this);
+```
+
+Une disposition fait au plus 3×3 : une recette de 2×2 ou moins marche aussi dans la grille de
+l'inventaire. `mirrored(true)` accepte la disposition retournée de gauche à droite, et `group(...)`
+regroupe des recettes dans le livre de recettes.
+
+## Les recettes sans forme
+
+Les ingrédients peuvent se trouver n'importe où, dans n'importe quel ordre :
+
+```java
+recettes.register(ShapelessRecipe.builder(Key.key("monplugin", "paquet_d_or"))
+        .ingredient(Ingredient.of(ItemKeys.GOLD_INGOT).withCount(32))
+        .ingredient(Ingredient.of(ItemKeys.PAPER))
+        .result(ItemStack.of(ItemKeys.GOLD_BLOCK, 3))
+        .build(), this);
+
+recettes.register(ShapelessRecipe.builder(Key.key("monplugin", "planches_en_batons"))
+        .ingredient(Ingredient.tag(ItemTagKeys.PLANKS), 2)    // deux cases de n'importe quelles planches
+        .result(ItemStack.of(ItemKeys.STICK, 8))
+        .build(), this);
+```
+
+## Les recettes de transmutation
+
+Une recette de transmutation change un item en un autre **en gardant ses composants**, comme teindre
+une boîte de shulker :
+
+```java
+recettes.register(TransmuteRecipe.builder(Key.key("monplugin", "repeindre_shulker"))
+        .input(Ingredient.tag(ItemTagKeys.SHULKER_BOXES))
+        .material(Ingredient.of(ItemKeys.PINK_DYE))
+        .result(ItemStack.of(ItemKeys.PINK_SHULKER_BOX))
+        .build(), this);
+```
+
+`materialCount(min, max)` accepte plusieurs matériaux, et `keepInputItem(nombre)` garde l'item d'entrée
+au lieu de le changer.
+
+## Les ingrédients
+
+| Fabrique | Accepte |
+| --- | --- |
+| `Ingredient.of(items…)` | l'un de ces items. |
+| `Ingredient.tag(tag)` | n'importe quel item d'un tag (`ItemTagKeys`). |
+| `Ingredient.exact(pile)` | seulement des piles du même item **avec les mêmes composants** : de quoi demander un item personnalisé, renommé… |
+| `Ingredient.matching(prédicat)` | ce que le prédicat accepte. |
+
+`withCount(n)` demande `n` items dans la case ; un craft les prend tous.
+
+Pour une logique qu'aucune de ces formes ne couvre, implémente `CraftingRecipe` toi-même : son
+`match(input, tags)` regarde la grille et renvoie ce qu'elle produit, ou `null`.
+
+## Retirer et trouver des recettes
+
+```java
+recettes.unregister(Key.key("minecraft", "tnt"));     // une recette vanilla aussi
+recettes.recipe(Key.key("minecraft", "torch"));       // Optional<Recipe>
+recettes.isVanilla(Key.key("minecraft", "torch"));
+recettes.matchCrafting(input);                        // ce que donne une grille, comme un établi
+```
+
+Les recettes enregistrées avec ton plugin comme propriétaire sont retirées quand il est désactivé.
+
+## Suivre les crafts
+
+| Événement | Annulable | Quand |
+| --- | :---: | --- |
+| `PlayerPrepareCraftEvent` | | La grille d'un joueur change, une fois la recette cherchée par le serveur. `setResult(...)` change ce qu'affiche la case du résultat. |
+| `PlayerCraftItemEvent` | ✔ | Le joueur prend le résultat, avant que les ingrédients soient retirés de la grille. |
+
+```java
+ctx.events().subscribe(PlayerCraftItemEvent.class, event -> {
+    if (event.result().id().equals(ItemKeys.NETHERITE_PICKAXE)
+            && !event.player().hasPermission("monplugin.craft.pioche")) {
+        event.setCancelled(true);
+    }
+});
+```
+
+<Aside type="note">
+	Les deux événements sont publiés sur le thread de la région du joueur.
+</Aside>

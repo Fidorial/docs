@@ -36,21 +36,22 @@ Fidorial demande **Java 25** ou plus récent. Place le jar dans un dossier vide 
 celui-ci :
 
 ```sh
-java -jar Fidorial-26.4-snapshot-8-build.43+0.1.0.jar
+java -jar Fidorial-26.4-build.2+0.1.0.jar
 ```
 
 Au premier démarrage, le lanceur télécharge les bibliothèques dont le serveur a besoin dans
 `libraries/`, et vérifie chaque fichier avec sa somme SHA-256. Les démarrages suivants les
-réutilisent : seul le premier a besoin d'une connexion internet.
+réutilisent : seul le premier a besoin d'une connexion internet. La suite (fichiers, console,
+commandes) est dans [Lancer un serveur](/fr/getting-started/server/).
 
 ## Lire une version
 
-Une version de build ressemble à `26.4-snapshot-8-build.43+0.1.0` :
+Une version de build ressemble à `26.4-build.2+0.1.0` :
 
 | Partie | Signification |
 | --- | --- |
-| `26.4-snapshot-8` | La version de Minecraft que parle le build : ici, 26.4 Snapshot 8. |
-| `build.43` | Le numéro du build sur cette branche, compté depuis le dernier changement de version de Minecraft. |
+| `26.4` | La version de Minecraft que parle le build. Avant la sortie, elle nomme le snapshot, la pré-release ou la release candidate : `26.4-snapshot-8`, `26.4-pre-1`, `26.4-rc-2`. |
+| `build.2` | Le numéro du build sur cette branche, recompté depuis 1 à chaque changement de version de Minecraft. |
 | `0.1.0` | La version de Fidorial lui-même. |
 
 Chaque build publie aussi l'API des plugins sous la même version, indiquée dans **API des plugins**

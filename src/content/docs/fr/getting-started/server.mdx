@@ -1,0 +1,178 @@
+---
+title: Lancer un serveur
+description: Démarrer un serveur Fidorial, s'y retrouver dans ses fichiers, et utiliser ses commandes intégrées.
+---
+
+import { Aside, FileTree, Steps } from '@astrojs/starlight/components';
+
+## Premier démarrage
+
+<Steps>
+
+1. **Installe Java 25** ou plus récent. Fidorial est compilé pour Java 25 et ne démarre pas sur une
+   JVM plus ancienne.
+
+2. **Télécharge un build** depuis la [page de téléchargement](/fr/download/), celui qui correspond à
+   la version de Minecraft de tes joueurs, et pose le fichier `Fidorial-<version>.jar` dans un dossier
+   vide.
+
+3. **Lance-le** depuis ce dossier :
+
+   ```sh
+   java -Xms2G -Xmx4G -jar Fidorial-26.4-build.2+0.1.0.jar
+   ```
+
+   Le premier démarrage a besoin d'internet : le lanceur télécharge les bibliothèques dont le serveur
+   a besoin dans `libraries/` et vérifie chacune avec sa somme SHA-256. Les démarrages suivants les
+   réutilisent.
+
+4. **Connecte-toi** avec un client Minecraft de la même version, sur `localhost` (port `25565` par
+   défaut).
+
+</Steps>
+
+Le premier démarrage écrit chaque fichier de configuration avec ses valeurs par défaut. Arrête le
+serveur (`stop` dans la console), change ce qu'il faut dans `config/`, puis relance-le : les réglages
+ne sont lus qu'au démarrage. Chaque clé est décrite dans
+[Configuration du serveur](/fr/reference/configuration/).
+
+<Aside type="caution" title="Builds de développement">
+	Un build est publié à chaque push : des choses cassent, et un monde peut ne pas survivre à une mise
+	à jour. Garde une sauvegarde du dossier du serveur avant de remplacer le jar.
+</Aside>
+
+## Le dossier du serveur
+
+<FileTree>
+- Fidorial-26.4-build.2+0.1.0.jar
+- config/
+  - fidorial.yaml réglages de tout le serveur
+  - fidorial-world-default.yaml réglages communs à tous les mondes
+- world/ les mondes (`worlds.path`)
+  - level.dat graine, heure, météo, règles du jeu
+  - datapacks/ tes data packs (structures, tags…)
+  - players/data/ inventaires, coffres de l'Ender et données des joueurs
+  - dimensions/
+    - minecraft/
+      - overworld/
+        - region/ les chunks
+        - entities/
+        - data/fidorial/fidorial-world.yaml réglages de ce monde seulement
+      - the_nether/
+      - the_end/
+- plugins/ les jars de plugins, et un dossier par plugin
+- libraries/ téléchargées par le lanceur
+- codeofconduct/ textes de l'écran de Code de conduite
+- spark/ fichiers temporaires du profileur
+- faststats/config.properties réglages des statistiques d'utilisation
+- ops.json
+- banned-players.json
+- banned-ips.json
+- whitelist.json
+</FileTree>
+
+Les mondes sont sauvegardés au format Anvil de vanilla, avec la même organisation de dossiers : un
+monde généré par Fidorial s'ouvre dans vanilla, tant que ses chunks utilisent une compression que
+vanilla sait lire (voir [`storage.region-compression`](/fr/reference/configuration/#storage)).
+
+## La console
+
+La console est interactive : elle complète les commandes et les colore pendant que tu tapes. Les
+commandes s'y tapent sans le `/` du début. La console a toutes les permissions d'un opérateur.
+
+`stop` (ou `s`) sauvegarde les mondes, expulse les joueurs, désactive les plugins et arrête le
+serveur. Un `Ctrl+C` fait la même chose.
+
+## Commandes intégrées
+
+Chaque commande intégrée vit dans l'espace de noms `minecraft` (`/minecraft:gamemode`) et est protégée
+par une permission `fidorial.command.<nom>`, accordée aux opérateurs par défaut. Une commande de plugin
+du même nom prend le nom court ; celle du serveur reste joignable avec son espace de noms.
+
+| Commande | Alias | Permission | Rôle |
+| --- | --- | --- | --- |
+| `/gamemode` | `/gm` | `fidorial.command.gamemode` | Changer ton mode de jeu ou celui d'autres joueurs. |
+| `/teleport` | `/tp` | `fidorial.command.teleport` | Téléporter des entités vers une position ou une autre entité. |
+| `/summon` | | `fidorial.command.summon` | Faire apparaître une entité, mobs de plugins compris. |
+| `/effect` | | `fidorial.command.effect` | Donner ou retirer des effets de potion. |
+| `/enchant` | | `fidorial.command.enchant` | Enchanter l'item tenu par une entité. |
+| `/time` | | `fidorial.command.time` | Lire, régler ou avancer l'heure d'un monde. |
+| `/weather` | `/w` | `fidorial.command.weather` | Changer la météo. |
+| `/gamerule` | | `fidorial.command.gamerule` | Lire ou changer les règles du jeu, pour tous les mondes ou un seul. Autorise aussi l'écran des règles en jeu. |
+| `/tick` | | `fidorial.command.tick` | `query`, `rate`, `freeze`, `unfreeze`, `step` : changer la vitesse du jeu. |
+| `/spawnpoint` | | `fidorial.command.spawnpoint` | Choisir où les joueurs réapparaissent. |
+| `/respawn` | | `fidorial.command.respawn` | Faire réapparaître les joueurs bloqués sur l'écran de mort. |
+| `/forceload` | | `fidorial.command.forceload` | Garder des chunks chargés sans joueur autour. |
+| `/fillbiome` | | `fidorial.command.fillbiome` | Repeindre les biomes d'une zone. |
+| `/place` | | `fidorial.command.place` | Poser un modèle de structure, une structure ou un pool jigsaw d'un data pack. |
+| `/locate` | | `fidorial.command.locate` | Trouver la structure de data pack la plus proche. |
+| `/datapack` | | `fidorial.command.datapack` | Lister et recharger les data packs. |
+| `/seed` | | `fidorial.command.seed` | Afficher la graine du monde. |
+| `/bossbar` | | `fidorial.command.bossbar` | Créer et modifier des barres de boss. |
+| `/posteffect` | | `fidorial.command.posteffect` | Ajouter, lister, retirer les post-effets (shaders) d'un joueur. |
+| `/transfer` | | `fidorial.command.transfer` | Envoyer des joueurs vers un autre serveur. |
+| `/op`, `/deop` | | `fidorial.command.op`, `fidorial.command.deop` | Donner ou retirer le statut d'opérateur. |
+| `/ban`, `/ban-ip` | `/banip` | `fidorial.command.ban`, `fidorial.command.banip` | Bannir un joueur ou une adresse, définitivement ou pour un temps (`1w3d`). |
+| `/pardon`, `/pardon-ip` | `/unban`, `/unban-ip`, `/pardonip` | `fidorial.command.pardon`, `fidorial.command.pardonip` | Lever un bannissement. |
+| `/banlist` | | `fidorial.command.banlist` | Lister les bannissements. |
+| `/whitelist` | | `fidorial.command.whitelist` | `on`, `off`, `add`, `remove`, `list`, `reload`. |
+| `/tps` | | `fidorial.command.tps` | TPS, ms par tick et CPU de chaque région, la plus lente d'abord. |
+| `/tpsbar` | | `fidorial.command.tpsbar` | Une barre de boss avec TPS, MSPT, ping, mémoire et charge des threads. `fidorial.command.tpsbar.others` pour l'activer chez les autres. |
+| `/plugins` | `/pl`, `/plugin` | `fidorial.command.plugins` | Lister les plugins, et voir pourquoi l'un n'a pas démarré. |
+| `/version` | `/ver` | `fidorial.command.version` | La version du serveur, et si un build plus récent est sorti. |
+| `/stop` | `/s` | `fidorial.command.stop` | Arrêter le serveur. |
+| `/spark` | | `spark` | Le profileur [spark](https://spark.lucko.me/) intégré, quand `spark.enabled` est activé. |
+
+Les sélecteurs (`@a`, `@p`, `@e`, `@s`) demandent la permission `minecraft.command.selector`, elle aussi
+accordée aux opérateurs par défaut. Les autres permissions intégrées sont listées dans
+[Permissions](/fr/guides/permissions/#nœuds-intégrés).
+
+## Plugins
+
+Dépose les jars de plugins dans `plugins/` et redémarre. Au démarrage, la console liste ce qui a été
+chargé :
+
+```txt
+1 plugin(s) loaded
+Plugin enabled: Salut v1.0.0
+```
+
+Un plugin qui échoue (un `fidorial.json` invalide, une dépendance absente, une exception pendant son
+activation) est ignoré et le serveur démarre sans lui. `/plugins` liste chaque jar trouvé, activé ou
+non, et `/plugins <nom>` montre pourquoi l'un a échoué. Voir [Plugins compatibles](/fr/ecosystem/plugins/)
+pour les plugins qui tournent déjà sur Fidorial.
+
+## Mises à jour
+
+Au démarrage, puis toutes les 6 heures, le serveur cherche sur GitHub des builds plus récents. La
+console, et les joueurs qui ont `fidorial.updates.notify` (les opérateurs par défaut) quand ils se
+connectent, apprennent où les télécharger. Un build plus récent pour la même version de Minecraft est
+toujours signalé ; un build pour une version de Minecraft plus récente, qui demande aux joueurs un
+client plus récent, peut être masqué avec `update-checker.newer-minecraft`. Mets
+`update-checker.enabled` à `false` pour ne jamais chercher. Un build compilé localement ne cherche
+jamais.
+
+## Profilage et statistiques
+
+- **spark** est intégré : `/spark profiler start`, `/spark tps`, `/spark health`… Il se désactive avec
+  `spark.enabled` dans `config/fidorial.yaml`.
+- `/tps` et `/tpsbar` montrent la santé des [régions](/fr/guides/threads/).
+- Fidorial envoie des statistiques d'utilisation pseudonymes (version de Minecraft, nombre de joueurs,
+  mode en ligne) à [FastStats](https://faststats.dev/project/fidorial). FastStats lit ses réglages dans
+  `faststats/config.properties`.
+
+## Derrière un proxy
+
+Fidorial gère le forwarding moderne de [Velocity](https://velocitypowered.com/). Dans
+`config/fidorial.yaml` :
+
+```yaml
+network:
+  proxy:
+    mode: velocity
+    secret: "le contenu du forwarding.secret de Velocity"
+```
+
+et mets `player-info-forwarding-mode = "modern"` dans `velocity.toml`. Les joueurs sont alors
+authentifiés par le proxy, quoi que dise `online-mode`. Pour accepter les joueurs envoyés par un autre
+serveur avec `/transfer`, mets `network.accepts-transfers` à `true`.

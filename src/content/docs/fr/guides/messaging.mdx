@@ -1,0 +1,110 @@
+---
+title: Messages de plugin et transferts
+description: Échanger des messages de plugin avec les clients et les proxys, stocker des cookies chez le client, et envoyer des joueurs vers un autre serveur.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+## Les messages de plugin
+
+Les messages de plugin sont des octets échangés sur des **canaux** nommés avec le client d'un joueur
+(un mod côté client) ou avec le proxy placé devant le serveur (le canal `bungeecord:main` de
+Velocity…), sur la connexion du joueur.
+
+### Écouter un canal
+
+On écoute via `ctx.messenger()`, le messager rattaché à ton plugin :
+
+```java
+public static final Key CANAL = Key.key("monplugin", "salut");
+
+@Override
+public void onEnable() {
+    ctx.messenger().listen(CANAL, message -> {
+        final String texte = new String(message.data(), StandardCharsets.UTF_8);
+        ctx.logger().info("{} dit {}", message.player().name(), texte);
+        message.reply("pong".getBytes(StandardCharsets.UTF_8));   // sur le même canal, la même connexion
+    });
+}
+```
+
+- Le serveur annonce chaque canal qu'il écoute, pour que clients et proxys sachent qu'ils peuvent y
+  envoyer, et annonce les nouveaux canaux aux joueurs déjà en jeu.
+- Plusieurs listeners, d'un plugin ou de plusieurs, peuvent écouter le même canal.
+- `listen` renvoie une `Subscription` ; les canaux de ton plugin sont libérés quand il est désactivé.
+- `ctx.messenger().channels()` liste les canaux qu'écoute le serveur, ceux de tous les plugins.
+
+<Aside type="caution" title="Thread réseau, données non fiables">
+	Les listeners tournent sur un **thread réseau** : n'y bloque jamais, et passe tout travail sur le
+	monde au bon thread avec `player.execute(...)`. Un message peut venir du client comme du proxy : ne
+	lui fais jamais confiance aveuglément. Un message reçu fait au plus 32 767 octets.
+</Aside>
+
+### Envoyer
+
+```java
+player.sendPluginMessage(CANAL, "ping".getBytes(StandardCharsets.UTF_8));
+```
+
+N'importe quel canal marche, sans le déclarer avant ; un message fait au plus 1 Mio. L'autre côté ignore
+les canaux qu'il n'écoute pas : `player.pluginChannels()` dit lesquels il a annoncés, et
+`player.clientBrand()` quel client il utilise (`vanilla`, `fabric`…). Les canaux `minecraft:register` et
+`minecraft:unregister` sont gérés par le serveur et ne peuvent pas être utilisés.
+
+## Les cookies
+
+Un **cookie** est une petite donnée (au plus 5 Kio) que le client garde pour la session en cours. Il
+suit le joueur lors des transferts, pour que le serveur suivant puisse le relire, et disparaît quand
+le joueur se déconnecte.
+
+```java
+public static final Key TICKET = Key.key("monplugin", "ticket");
+
+player.storeCookie(TICKET, octetsDuTicket);
+
+player.retrieveCookie(TICKET).thenAccept(cookie -> cookie.ifPresent(octets -> {
+    // sur le thread réseau
+}));
+```
+
+Pour vérifier un cookie **avant** que le joueur arrive, lis-le depuis la tentative de connexion : la
+décision sur la connexion attend la réponse du client.
+
+```java
+ctx.events().subscribe(PlayerLoginAttemptEvent.class, event -> {
+    if (!event.transferred()) {
+        return;
+    }
+    event.retrieveCookie(TICKET, cookie -> {
+        if (cookie.isEmpty() || !estValide(cookie.get())) {
+            event.refuse(Component.text("Passe par le lobby."));
+        }
+    });
+});
+```
+
+Si le cookie ne peut pas être lu (l'action lève une exception, le client ne peut pas être interrogé),
+la connexion est refusée.
+
+<Aside type="caution">
+	Le client peut renvoyer n'importe quoi. Quand il faut pouvoir se fier à un cookie, signe-le, par
+	exemple avec un HMAC dont le secret est partagé par tes serveurs, et vérifie la signature en le
+	lisant.
+</Aside>
+
+## Les transferts
+
+Un **transfert** envoie un joueur vers un autre serveur, sans proxy : le client quitte ce serveur de
+lui-même, se connecte à l'autre, et lui dit qu'il est transféré.
+
+```java
+player.transfer("play.exemple.net", 25565);
+```
+
+`/transfer` fait la même chose pour les opérateurs. Côté serveur qui reçoit :
+
+- `network.accepts-transfers` doit valoir `true` dans la [configuration](/fr/reference/configuration/#network),
+  sinon les joueurs transférés sont refoulés ;
+- `player.isTransferred()` et `PlayerLoginAttemptEvent.transferred()` disent si le client a annoncé un
+  transfert. N'importe qui peut prétendre en être un : vérifie d'où vient le joueur par tes propres
+  moyens, par exemple avec un cookie signé déposé avant le transfert.

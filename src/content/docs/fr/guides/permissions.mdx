@@ -139,7 +139,8 @@ ctx.services().register(PermissionResolver.class, new GroupResolver(groupes), th
 
 - Renvoie `NOT_SET` pour tout ce que tu ne gères pas : le serveur se rabat alors sur les grants et
   les valeurs par défaut déclarées.
-- Un **seul** resolver est consulté, celui qui a la plus haute priorité de service.
+- Un **seul** resolver est consulté, celui qui a la plus haute priorité de service (son `weight()` est
+  sans effet pour l'instant).
 - Si `cacheable()` reste à `true`, le serveur mémorise chaque réponse jusqu'à ce que les
   permissions déclarées changent, ou jusqu'à ce que tu appelles `holder.invalidatePermissions()`
   (qui renvoie aussi les commandes du joueur).
@@ -161,7 +162,10 @@ Le client ne s'en rend compte que quand il reçoit à nouveau l'arbre des comman
 | Nœud | Par défaut | Rôle |
 | --- | --- | --- |
 | `fidorial.command.<nom>` | opérateurs | Chaque [commande intégrée](/fr/getting-started/server/#commandes-intégrées) : `fidorial.command.gamemode`, `fidorial.command.tps`… |
+| `fidorial.command.tpsbar.others` | opérateurs | Activer la barre de TPS des autres joueurs. |
 | `fidorial.command.*`, `fidorial.*` | personne | Jokers pour accorder toutes les commandes, ou toutes les fonctionnalités. |
-| `minecraft.command.selector` | opérateurs | Utiliser les sélecteurs (`@a`, `@p`, `@e`, `@s`) dans les arguments. |
-| `spark`, `spark.*` | opérateurs | Le profileur spark intégré. |
+| `minecraft.command.selector` | opérateurs | Utiliser les sélecteurs (`@a`, `@p`, `@e`, `@s`) dans les arguments de commande. |
+| `fidorial.enderchest.rows.one` … `.six`, `fidorial.enderchest.rows.*` | personne | Combien de rangées de son [coffre de l'Ender](/fr/guides/items/#les-coffres-de-lender) un joueur voit. Accordées à personne, opérateurs compris, pour que perdre le statut d'opérateur ne réduise jamais un coffre de l'Ender. |
+| `fidorial.updates.notify` | opérateurs | Être prévenu à la connexion qu'un build plus récent de Fidorial est sorti. |
 | `fidorial.debug.subscriptions` | opérateurs | Les rendus de debug du client. |
+| `spark`, `spark.*` | opérateurs | Le profileur spark intégré. |

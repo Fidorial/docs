@@ -465,10 +465,17 @@ let buildTimeBuilds: Promise<Build[]> | undefined;
  * branch), done once per process: the English and French pages share the result when the site is
  * built. A failure to read the releases is not kept, so the next page tries again.
  */
-export function fetchBuildsOnce(options: { pages?: number; commitPages?: number; token?: string } = {}): Promise<Build[]> {
+export function fetchBuildsOnce(options: {
+    pages?: number;
+    commitPages?: number;
+    token?: string
+} = {}): Promise<Build[]> {
     buildTimeBuilds ??= fetchBuilds(options)
         .then(async (builds) => {
-            await addChanges(builds, keptBuilds(groupByChannel(builds)), {pages: options.commitPages, token: options.token});
+            await addChanges(builds, keptBuilds(groupByChannel(builds)), {
+                pages: options.commitPages,
+                token: options.token
+            });
             return builds;
         })
         .catch((error: unknown) => {

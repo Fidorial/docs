@@ -1,0 +1,123 @@
+---
+title: Portails
+description: Suivre et annuler ce que font les portails, construire tes propres types de portail, et remplacer le moteur des portails.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Chaque sorte de portail est un **`PortalType`** : de quels blocs il est fait, comment son cadre se
+construit et s'ouvre, vers quel monde il mène, et où une entité en ressort. Le serveur enregistre les
+siens, le portail du Nether (`fidorial:nether`) et le portail de l'End (`fidorial:end`), construits
+exactement comme le ferait un plugin ; les plugins enregistrent les leurs dans le `PortalRegistry`.
+
+Les blocs et items qu'acceptent les portails intégrés sont des tags de l'espace de noms `fidorial`
+(`fidorial:portals/nether`…) : un data pack change ce qui les compose à travers ces tags.
+
+## Les événements de portail
+
+Chaque événement de portail porte le `type()` de son portail, pour qu'un listener distingue les sortes
+de portails.
+
+| Événement | | Publié quand… |
+| --- | :---: | --- |
+| `PortalOpenEvent` | ✔ | un cadre va s'ouvrir : `opener()`, les `blocks()` qui changent. |
+| `PortalFrameFillEvent` | ✔ | un bloc de cadre va être complété (un œil de l'Ender dans un cadre de portail de l'End). |
+| `PortalCloseEvent` | ✔ | un portail va se fermer, avant qu'aucun bloc soit retiré : `cause()`. |
+| `PortalExitCreateEvent` | ✔ | la sortie dont un voyageur a besoin va être construite de l'autre côté. |
+| `EntityPortalEnterEvent` | ✔ | une entité entre dans un portail. |
+| `EntityPortalReadyEvent` | ✔ | une entité a attendu assez longtemps et va voyager. |
+| `EntityPortalTeleportEvent` | ✔ | la sortie d'un voyageur est connue, juste avant qu'il soit déplacé. |
+| `EntityPortalExitEvent` | | l'entité est sortie de l'autre côté, sur le thread qui la possède là-bas. |
+| `EntityPortalLeaveEvent` | | une entité est sortie d'un portail sans voyager. |
+| `PlayerCreditsEvent` | ✔ | le générique va défiler pour un joueur. |
+
+```java
+// Seuls les joueurs qui ont la permission peuvent voyager.
+ctx.events().subscribe(EntityPortalReadyEvent.class, event -> {
+    if (event.entity() instanceof final Player player && !player.hasPermission("monplugin.portails")) {
+        event.setCancelled(true);
+    }
+});
+```
+
+## Ton propre type de portail
+
+`portails.builder(clé)` assemble un type à partir des pièces que fournit le serveur. Celui-ci est un
+cadre d'obsidienne pleureuse, jusqu'à trois blocs de large et de haut, ouvert avec un éclat
+d'améthyste, qui renvoie celui qui s'y tient à son point d'apparition dans l'overworld :
+
+```java
+@Override
+public void onEnable() {
+    final PortalRegistry portails = ctx.server().registries().portals();
+    final BlockData air = Objects.requireNonNull(Blocks.data("minecraft:air"));
+    final BlockData passerelle = Objects.requireNonNull(Blocks.data("minecraft:end_gateway"));
+
+    final PortalType maison = portails.builder(Key.key("monplugin", "portail_maison"))
+            .portalBlocks(BlockTypeKeys.END_GATEWAY)          // ce dans quoi se tient l'entité
+            .closedBlock(air)                                 // ce que laisse le portail une fois fermé
+            .frame(cadre -> cadre
+                    .blocks(BlockTypeKeys.CRYING_OBSIDIAN)
+                    .replaceable(BlockTypeTagKeys.AIR)
+                    .width(1, 3)
+                    .height(2, 3)
+                    .portal(passerelle)
+                    .closesWithFrame(true))
+            .ignition(allumage -> allumage.item(ItemKeys.AMETHYST_SHARD,
+                    SoundEventKeys.BLOCK_AMETHYST_BLOCK_CHIME, 0.9f, 1.1f, false))
+            .link(lien -> lien.to(Key.key("minecraft", "overworld")).exit(PortalType.Builder.Exit::spawn))
+            .transitionTime(entite -> entite instanceof Player ? 20 : 0)   // ticks d'attente dedans
+            .cooldown(entite -> entite instanceof Player ? 40 : 300)
+            .build();
+    portails.register(maison, this);
+}
+```
+
+Ce qui compose un type :
+
+| Méthode du constructeur | Rôle |
+| --- | --- |
+| `portalBlocks(...)`, `closedBlock(...)`, `inside(...)` | Les blocs du portail, ce qu'ils laissent une fois fermé, et la partie qu'une entité doit toucher. |
+| `frame(...)` | Un **rectangle** vertical de n'importe quelle taille dans des bornes, bordé de blocs de cadre (comme le portail du Nether). |
+| `pattern(...)` | Ou une **grille** fixe de blocs, à plat ou debout (comme le portail de l'End). |
+| `ignition(...)` | Les items et blocs qui ouvrent un cadre vide. |
+| `filling(...)` | Les items qui complètent les blocs d'un cadre un par un. |
+| `link(...)` | De quels mondes le portail mène vers lesquels, et si le générique défile en route. |
+| `exit(...)`, `link(… .exit(...))` | Où ressort le voyageur : `linkedPortal(...)` (un portail du même type près du point correspondant, construit s'il manque), `fixedPoint(...)` (un point fixe, sur une plateforme), ou `spawn()`. |
+| `transitionTime(...)`, `cooldown(...)` | Combien de temps une entité attend dedans, et avant de pouvoir revoyager. |
+| `openEffect(...)`, `arrivalEffect(...)`, `arrivalTicket(...)` | Les effets d'une ouverture et d'une arrivée, et combien de temps l'arrivée garde les chunks chargés. |
+
+Chaque ensemble de blocs ou d'items se donne par un tag, ou un bloc ou un item à la fois. Un plugin qui
+a besoin de plus implémente `PortalType` lui-même. Les types enregistrés avec ton plugin comme
+propriétaire sont retirés quand il est désactivé ; enregistrer un type sous une clé qui existe (une
+intégrée comprise) prend sa place jusque-là.
+
+`portails.type(clé)`, `portails.types()` et `portails.typeOf(bloc)` lisent les types en vigueur.
+
+## Mener à ton propre monde
+
+Un portail qui mène à un monde créé par ton plugin pointe vers sa clé ; crée le monde une fois le
+serveur démarré (voir [Mondes et génération](/fr/guides/worlds/#créer-un-monde)) :
+
+```java
+.link(lien -> lien.from(Key.key("monplugin", "aether")).to(Key.key("minecraft", "overworld")))
+.link(lien -> lien.to(Key.key("monplugin", "aether")))
+.exit(sortie -> sortie.linkedPortal(portail -> portail.searchRadius(128)))
+```
+
+## Le moteur des portails
+
+Ouvrir et fermer les portails, trouver les cadres, et y faire passer les entités : c'est le
+[service](/fr/guides/services/#remplaçables) `PortalEngine`. En plus de le remplacer ou de
+l'envelopper, un plugin peut l'appeler directement :
+
+```java
+final PortalEngine moteur = ctx.services().get(PortalEngine.class);
+moteur.findFrame(world, pos).ifPresent(cadre -> moteur.open(cadre, player));   // ouvrir un cadre
+moteur.travel(player, posDuPortail);                                           // faire passer tout de suite
+```
+
+<Aside type="note">
+	Comme tout ce qui change des blocs ou des entités, appelle-le depuis le thread de leur
+	[région](/fr/guides/threads/).
+</Aside>

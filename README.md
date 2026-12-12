@@ -5,7 +5,7 @@ Sources of [www.fidorial.moe](https://www.fidorial.moe), built with
 
 - Main site: [www.fidorial.moe](https://www.fidorial.moe)
 - API Javadoc: [javadocs.fidorial.moe](https://javadocs.fidorial.moe)
-- Server code: [Euphillya/Fidorial](https://github.com/Euphillya/Fidorial)
+- Server code: [Fidorial/Fidorial](https://github.com/Fidorial/Fidorial)
 
 ## Working locally
 
@@ -24,9 +24,11 @@ npm run preview  # serves ./dist/ locally
 src/
 ├── content/docs/
 │   ├── index.mdx                 # home page (English, the default language)
-│   ├── getting-started/          # first steps
-│   ├── guides/                   # events, commands, services, threads
-│   ├── reference/                # fidorial.json…
+│   ├── download.mdx              # server builds, read from the GitHub releases
+│   ├── getting-started/          # running a server, first plugin
+│   ├── guides/                   # events, commands, services, threads, registries, worlds…
+│   ├── ecosystem/                # compatible plugins (list in src/data/plugins.ts)
+│   ├── reference/                # fidorial.json, server configuration
 │   └── fr/                       # French translation, same file paths
 └── styles/fidorial.css           # colours (white, pink, violet), fonts, component tweaks
 astro.config.mjs                  # title, links, sidebar, languages, code theme
@@ -44,6 +46,13 @@ To add a page: create the `.md`/`.mdx` file in `src/content/docs/`, add it to `s
 
 ## Code examples
 
-Examples must compile against the API of the documented branch (currently `dev/26.3`, API
-`0.1.0-SNAPSHOT`). When the API changes, check the affected pages, especially the event list and the
-services table in `guides/services.mdx`, in both languages.
+Examples must compile against the API of the documented branch (currently `dev/26.4`, API
+`fr.fidorial:fidorial-api:26.4-build.N+0.1.0`; the old `0.1.0-SNAPSHOT` is no longer published). When
+the API changes, check the affected pages in both languages, especially:
+
+- the event list in `guides/events.mdx`;
+- the services tables in `guides/services.mdx`;
+- the built-in commands in `getting-started/server.mdx` and the built-in permissions in
+  `guides/permissions.mdx`;
+- every key of `config/fidorial.yaml` and of the world files in `reference/configuration.md`;
+- what is cleaned up after `onDisable()` in `getting-started/first-plugin.mdx`.

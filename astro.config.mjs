@@ -2,7 +2,7 @@
 import {defineConfig} from 'astro/config';
 import starlight from '@astrojs/starlight';
 
-const GITHUB = 'https://github.com/Euphillya/Fidorial';
+const GITHUB = 'https://github.com/Fidorial/Fidorial';
 const JAVADOC = 'https://javadocs.fidorial.moe';
 
 // https://astro.build/config
@@ -68,6 +68,11 @@ export default defineConfig({
                             slug: 'download',
                         },
                         {
+                            label: 'Run a server',
+                            translations: {fr: 'Lancer un serveur'},
+                            slug: 'getting-started/server',
+                        },
+                        {
                             label: 'Create a plugin',
                             translations: {fr: 'Créer un plugin'},
                             slug: 'getting-started/first-plugin',
@@ -75,8 +80,8 @@ export default defineConfig({
                     ],
                 },
                 {
-                    label: 'Guides',
-                    translations: {fr: 'Guides'},
+                    label: 'Fundamentals',
+                    translations: {fr: 'Les bases'},
                     items: [
                         {label: 'Events', translations: {fr: 'Événements'}, slug: 'guides/events'},
                         {label: 'Commands', translations: {fr: 'Commandes'}, slug: 'guides/commands'},
@@ -86,6 +91,14 @@ export default defineConfig({
                             translations: {fr: 'Threads et régions'},
                             slug: 'guides/threads',
                         },
+                        {label: 'Registries', translations: {fr: 'Registres'}, slug: 'guides/registries'},
+                        {label: 'Permissions', translations: {fr: 'Permissions'}, slug: 'guides/permissions'},
+                    ],
+                },
+                {
+                    label: 'Guides',
+                    translations: {fr: 'Guides'},
+                    items: [
                         {
                             label: 'Players and entities',
                             translations: {fr: 'Joueurs et entités'},
@@ -96,14 +109,34 @@ export default defineConfig({
                             translations: {fr: 'Items et inventaires'},
                             slug: 'guides/items',
                         },
-                        {label: 'Permissions', translations: {fr: 'Permissions'}, slug: 'guides/permissions'},
+                        {
+                            label: 'Worlds and generation',
+                            translations: {fr: 'Mondes et génération'},
+                            slug: 'guides/worlds',
+                        },
+                        {
+                            label: 'Chat and server list',
+                            translations: {fr: 'Chat et liste des serveurs'},
+                            slug: 'guides/chat',
+                        },
                         {label: 'Dialogs', translations: {fr: 'Dialogues'}, slug: 'guides/dialogs'},
                         {
                             label: 'Custom mobs and effects',
                             translations: {fr: 'Mobs et effets personnalisés'},
                             slug: 'guides/mobs',
                         },
+                        {label: 'Enchantments', translations: {fr: 'Enchantements'}, slug: 'guides/enchantments'},
+                        {label: 'Recipes', translations: {fr: 'Recettes'}, slug: 'guides/recipes'},
+                        {label: 'Redstone', translations: {fr: 'Redstone'}, slug: 'guides/redstone'},
+                        {label: 'Farming', translations: {fr: 'Agriculture'}, slug: 'guides/farming'},
+                        {label: 'Portals', translations: {fr: 'Portails'}, slug: 'guides/portals'},
                         {label: 'Maps', translations: {fr: 'Cartes'}, slug: 'guides/maps'},
+                        {
+                            label: 'Plugin messages and transfers',
+                            translations: {fr: 'Messages de plugin et transferts'},
+                            slug: 'guides/messaging',
+                        },
+                        {label: 'Scenario tests', translations: {fr: 'Tests de scénario'}, slug: 'guides/testing'},
                     ],
                 },
                 {

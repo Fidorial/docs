@@ -1,0 +1,134 @@
+---
+title: Chat et liste des serveurs
+description: Décorer les messages avec des types de chat, traduire tes textes dans la langue de chaque joueur, et changer l'apparence du serveur dans la liste multijoueur.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+## Le chat
+
+Les messages des joueurs passent par [`PlayerChatEvent`](/fr/guides/events/#modifier-un-événement) (ou
+`PlayerSignedChatEvent` pour ceux que le client a signés) avant d'être diffusés : annule-le, ou change
+le message. `network.enforce-secure-chat` décide si les messages non signés sont acceptés.
+
+Un message signé peut ensuite être effacé chez tous les clients, comme le font les outils de modération
+de vanilla :
+
+```java
+ctx.events().subscribe(PlayerSignedChatEvent.class, event -> {
+    final SignedMessage.Signature signature = event.signedMessage().signature();
+    if (signature != null && ressembleAuSpam(event.message())) {
+        ctx.server().deleteMessage(signature);
+    }
+});
+```
+
+## Les types de chat
+
+Un **type de chat**, c'est la façon dont le client décore un message : `<Steve> salut` pour le chat,
+`* Steve fait coucou` pour `/me`… Ajoute les tiens au [registre](/fr/guides/registries/) `chat_type`,
+dans `onLoad()` :
+
+```java
+public static final ChatTypeDefinition ANNONCE = ChatTypeDefinition
+        .builder(TypedKey.withRegistry(RegistryKey.CHAT_TYPE, "monplugin:annonce"))
+        .chat(ChatTypeDecoration.builder("[!] %s")
+                .parameters("content")
+                .style(Style.style(NamedTextColor.GOLD, TextDecoration.BOLD))
+                .build())
+        .narration(ChatTypeDecoration.builder("Annonce de %s : %s")
+                .parameters("sender", "content")
+                .build())
+        .build();
+
+@Override
+public void onLoad(final PluginContext ctx) {
+    ctx.server().registries().writable(RegistryKey.CHAT_TYPE).register(ANNONCE.typedKey(), ANNONCE, this);
+}
+```
+
+La décoration est une clé de traduction (ou un format simple) dont les `%s` sont remplis, dans
+l'ordre, par les `parameters` : `sender`, `target` et `content`. Lie le type à un expéditeur, puis
+envoie des messages avec :
+
+```java
+final ChatType.Bound lie = ANNONCE.bind(Component.text("Serveur"));
+ctx.server().players().online().forEach(lecteur ->
+        lecteur.sendMessage(Component.text("L'événement commence dans 5 minutes !"), lie));
+```
+
+`bind(expéditeur, cible)` remplit le paramètre `target`, pour les messages privés.
+
+## Les traductions
+
+Les composants traduisibles (`Component.translatable("clé", arguments…)`) sont traduits par le serveur
+dans la langue de chaque joueur, via le `GlobalTranslator` d'Adventure. Les textes du serveur existent
+en anglais (`en_us`) et en français (`fr_fr`) ; `server().translationSource()` est leur source, que tu
+peux retirer du traducteur global pour les remplacer.
+
+Ajoute les tiens avec un magasin de traductions. Un `MiniMessageTranslationStore` lit des chaînes
+[MiniMessage](https://docs.advntr.dev/minimessage/), avec `<arg:0>`, `<arg:1>`… pour les arguments :
+
+```json title="src/main/resources/languages/fr_fr.json"
+{
+  "monplugin.bienvenue": "<gold>Bienvenue, <arg:0> !</gold>"
+}
+```
+
+```java
+private static final MiniMessageTranslationStore MAGASIN =
+        MiniMessageTranslationStore.create(Key.key("monplugin", "traductions"));
+
+@Override
+public void onEnable() {
+    for (final Map.Entry<Locale, String> langue : Map.of(
+            Locale.US, "languages/en_us.json",
+            Locale.FRANCE, "languages/fr_fr.json").entrySet()) {
+        try (final InputStream in = ctx.resource(langue.getValue())) {
+            if (in == null) continue;
+            try (final Reader reader = new InputStreamReader(in, StandardCharsets.UTF_8)) {
+                final Map<String, String> entrees =
+                        new Gson().fromJson(reader, new TypeToken<Map<String, String>>() { }.getType());
+                MAGASIN.registerAll(langue.getKey(), entrees);
+            }
+        } catch (final IOException e) {
+            ctx.logger().warn("Impossible de lire {}", langue.getValue(), e);
+        }
+    }
+    GlobalTranslator.translator().addSource(MAGASIN);
+}
+
+@Override
+public void onDisable() {
+    GlobalTranslator.translator().removeSource(MAGASIN);   // pas retiré pour toi
+}
+```
+
+```java
+player.sendMessage(Component.translatable("monplugin.bienvenue", Component.text(player.name())));
+```
+
+La console est traduite elle aussi, dans la langue de la machine.
+
+## La liste des serveurs
+
+La description (MOTD), l'icône et la limite de joueurs partent de la section
+[`status`](/fr/reference/configuration/#status) de la configuration. Change-les pendant que le serveur
+tourne avec `server().listing()`, pour tous les pings suivants :
+
+```java
+final ServerListing liste = ctx.server().listing();
+liste.description(Component.text("La saison 3 est lancée", NamedTextColor.LIGHT_PURPLE));
+liste.maxPlayers(200);
+liste.favicon(Favicon.read(ctx.dataFolder().resolve("icone.png")));   // un PNG de 64×64
+```
+
+Pour répondre différemment à chaque ping (selon l'adresse, avec une fausse liste de joueurs…), écoute
+[`ServerStatusRequestEvent`](/fr/guides/events/#personnaliser-la-liste-des-serveurs) et remplace son
+statut.
+
+<Aside type="note">
+	Le nom de version affiché dans la liste, et le numéro de protocole que les clients comparent au
+	leur, font aussi partie du statut : `event.status().toBuilder().version(...)`. Ne change le numéro
+	de protocole qu'en sachant pourquoi.
+</Aside>

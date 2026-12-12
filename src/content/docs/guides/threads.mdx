@@ -1,6 +1,6 @@
 ---
 title: Threads and regions
-description: Understand how the world is split into regions, and run code on the right thread.
+description: Understand how the world is ticked in regions that follow what is loaded, and run code on the right thread.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -10,10 +10,24 @@ thread running the whole world. The server takes its inspiration from Folia.
 
 ## The model
 
-- Each world is split into **regions** of 32×32 chunks by default (configurable with
-  `region-section-shift` in the server configuration).
-- Each region is ticked at **20 TPS**, independently of the others, by a thread from the
-  `region-workers` pool.
+A world is cut into **sections**, squares of 32×32 chunks by default (set with
+`threading.region-section-shift` in the [server configuration](/reference/configuration/#threading)).
+Sections form a fixed grid: a section never changes place, because the game stores some of its data
+by section, such as scheduled block ticks. What follows a player is which sections are in use: as
+chunks load ahead of them, the sections there are created, and those left behind are let go once idle.
+
+A **region** is a group of sections lying close together, ticked by a single thread at a time:
+
+- A section is **occupied** while it holds a loaded chunk, a player or another ticket, or work
+  waiting to run, and for a while after. The sections around an occupied one exist too, as a margin
+  of at least 8 chunks.
+- Sections next to each other always belong to the same region. Two regions are therefore always
+  separated by a band where nothing is loaded, which nothing crosses within a game tick: what
+  interacts is ticked on one thread, in one order, as in vanilla.
+- Regions **form around what is loaded**: they **merge** when they come close (two players walking
+  towards each other) and **split** when they move apart.
+- Each region ticks at **20 TPS** on its own clock, on a thread of the `region-workers` pool. A region
+  is not bound to one thread: the pool hands the next tick to whichever thread is free.
 - A block or an entity belongs to **a single region at a time**, so to a single thread.
 
 Hence two rules:
@@ -23,7 +37,8 @@ Hence two rules:
    every player in it lags.
 
 <Aside type="tip">
-	The `/tps` command (or `tps` in the console) shows the health of every region.
+	The `/tps` command (or `tps` in the console) shows the health of every region, and `/tpsbar`
+	keeps it on screen.
 </Aside>
 
 ## Where your code runs
@@ -34,7 +49,10 @@ Hence two rules:
 | an event listener | the one posting the event: see [Events](/guides/events/#which-thread) |
 | a command | a virtual thread dedicated to commands |
 | a task passed to `execute(...)` | the thread of the target region |
-| a `WorldGenerator` | a chunk generation thread |
+| a mob behaviour or a goal, a redstone or farming behaviour | the thread of the region holding the mob or the block |
+| a `WorldGenerator` | a chunk worker thread (`chunk-workers`), several chunks in parallel |
+| a plugin message listener | a network thread |
+| a map layer | a map rendering thread, off the region threads |
 
 ## Running on an entity's thread
 
@@ -46,8 +64,28 @@ player.executeDelayed(() -> player.setGameMode(GameMode.SURVIVAL), 100); // in 5
 player.isOwnedByCurrentThread();                                         // am I on its thread?
 ```
 
-The region is resolved **when you schedule the task**. If the entity is gone, `execute` returns
-`false` and the task is not scheduled.
+The tasks of an entity run **in the order they were scheduled**, on the region holding the entity
+when their turn comes: they **follow it** from one region to the next.
+
+A task either runs or is **retired**, never both. It is retired when its entity is removed (death,
+unload, a player leaving) or when its region can no longer run it. Give a second `Runnable` to know
+about it:
+
+```java
+player.execute(
+        () -> player.sendMessage(Component.text("Still here!")),
+        () -> ctx.logger().info("{} left before the task could run", player.name()));
+```
+
+The retired callback may run on any thread. If the entity is already gone when you call it,
+`execute` returns `false` and neither the task nor the callback will run.
+
+<Aside type="caution" title="Do not keep Player objects">
+	When a player goes back to the configuration phase (to receive new registries or a new world, for
+	instance), the server removes the `Player` object and creates a new one, as vanilla does: tasks
+	scheduled on the old one are retired. Store the **UUID**, and fetch the player again with
+	`server().players().get(uuid)`.
+</Aside>
 
 ## Running at a position
 
@@ -57,7 +95,7 @@ world key and the chunk:
 ```java
 ctx.events().subscribe(BlockBreakEvent.class, event -> {
     final World world = event.world();
-    final BlockPos pos = event.position();
+    final BlockPosition pos = event.position();
     // Here we are already on the thread of the region that owns this block.
 
     // Act on the same block in 5 seconds (100 ticks):
@@ -68,10 +106,23 @@ ctx.events().subscribe(BlockBreakEvent.class, event -> {
 
 | `RegionizedScheduler` method | Purpose |
 | --- | --- |
-| `execute(world, chunk, task)` | as soon as possible, on the region's thread |
-| `executeDelayed(world, chunk, task, ticks)` | after at least `ticks` ticks |
+| `execute(world, chunk, task)` | as soon as possible, on the thread of the region owning the chunk |
+| `executeDelayed(world, chunk, task, ticks)` | after at least `ticks` ticks of that region |
 | `isOwnedByCurrentThread(world, chunk)` | check whether you are already on the right thread |
-| `tpsSnapshots()` | TPS and ms/tick of every region, worst first |
+| `tpsSnapshots()` | performance of every region, worst first |
+
+Scheduling at a position does **not** load its chunk: the section becomes occupied for a while so
+that a region runs the task, but the blocks may not be there. Load the chunk first with
+`world.chunkAsync(x, z)`, whose `Chunk` is itself a `SchedulerSource`:
+
+```java
+world.chunkAsync(0, 0).thenAccept(chunk -> chunk.execute(() -> {
+    final int state = chunk.blockStateId(0, 64, 0);
+    // ...
+}));
+```
+
+`execute` only returns `false` once the server is shutting down or the world is unloaded.
 
 ## Repeating a task
 
@@ -83,12 +134,13 @@ private volatile boolean active;
 
 private void everySecond(final Player player) {
     player.executeDelayed(() -> {
-        if (!active || player.isRemoved()) {
-            return; // the plugin stopped, or the player left: don't reschedule
+        if (!active) {
+            return; // the plugin stopped: don't reschedule
         }
-        player.sendActionBar(Component.text("Position: " + player.location().blockPos()));
+        final Location at = player.location();
+        player.sendActionBar(Component.text("Position: " + at.blockX() + " " + at.blockY() + " " + at.blockZ()));
         everySecond(player);
-    }, 20);
+    }, () -> { /* the player left: the loop ends on its own */ }, 20);
 }
 ```
 
@@ -130,4 +182,47 @@ public void onDisable() {
 ```
 
 Several API methods already return a `CompletableFuture` for the same reason:
-`world.chunkAsync(...)`, `entity.teleport(...)`, `player.respawn()`…
+`world.chunkAsync(...)`, `entity.teleport(...)`, `player.respawn()`, `offline().lookup(...)`…
+
+## Measuring the regions
+
+`tpsSnapshots()` describes every region over the last few seconds, the slowest first:
+
+```java
+for (final RegionTps region : ctx.server().scheduler().tpsSnapshots()) {
+    if (region.tps() < 18.0) {
+        ctx.logger().warn("Region {} {} in {}: {} TPS, {} ms/tick, {} tasks queued",
+                region.sectionX(), region.sectionZ(), region.world().asString(),
+                region.tps(), region.msptAvg(), region.queuedTasks());
+    }
+}
+```
+
+| `RegionTps` | Meaning |
+| --- | --- |
+| `world()` | The world of the region. |
+| `sectionX()`, `sectionZ()` | One of the sections of the region, the one it is reported by. |
+| `originChunkX()`, `originChunkZ()` | The first chunk of that section. |
+| `tps()` | Ticks per second, 20 when all is well. |
+| `msptAvg()` | Average milliseconds per tick, tasks run between ticks included. 50 ms is the limit for 20 TPS. |
+| `cpuPercent()` | CPU time of the region, as a percentage of one core. Can go above 100 when it falls behind. |
+| `queuedTasks()` | Tasks waiting to run in the region. |
+| `tickets()` | What keeps it loaded and active: players, mobs, forced chunks… |
+
+## Game speed
+
+`/tick` changes how fast the game runs, for every region at once: `/tick rate 40` doubles the speed
+(from 1 to 10000), `/tick freeze` pauses game logic, `/tick step 20` runs 20 ticks while frozen,
+`/tick unfreeze` resumes. Each region applies a change at its next tick, as do the day/night cycle
+and the weather.
+
+Plugin tasks are counted in **region ticks**: at `/tick rate 40`, a 20-tick delay lasts half a
+second. While the game is frozen, regions keep ticking without game logic, so tasks still run and
+delays keep counting.
+
+## Other threads
+
+Besides the regions, the server runs a few pools of its own, sized in the
+[`threading`](/reference/configuration/#threading) section: `chunk-workers` (loading and generating
+chunks), `light-workers` (light updates) and `ai-workers` (mob pathfinding). The day/night cycle and
+the weather tick on threads of their own. Plugin code does not run on the light or AI threads.

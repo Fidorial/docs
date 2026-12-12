@@ -36,7 +36,7 @@ For more control, start from `DialogBase.builder(title)`:
 final DialogBase base = DialogBase.builder(Component.text("Settings"))
         .externalTitle(Component.text("Settings"))     // label on buttons leading here
         .body(Component.text("Choose your options."))
-        .body(DialogBody.item(ItemStack.of(ItemKeys.COMPASS.key())).build())
+        .body(DialogBody.item(ItemStack.of(ItemKeys.COMPASS)).build())
         .canCloseWithEscape(true)
         .afterAction(DialogAfterAction.CLOSE)          // CLOSE, NONE or WAIT_FOR_RESPONSE
         .build();
@@ -126,25 +126,29 @@ buttons of the same form (`additions` holding `button: "save"` or `button: "rese
 
 ## Registered dialogs and the pause menu
 
-A dialog can also be **registered** under a key. Registered dialogs are sent to clients while they
-connect, so you can then refer to them by key only, and add them to the pause menu or to the quick
-actions key:
+A dialog can also be **registered** under a key, in the `dialog` [registry](/guides/registries/).
+Registered dialogs are sent to clients while they connect, so you can then refer to them by key only,
+and add them to the pause menu or to the quick actions key through the vanilla tags:
 
 ```java
+public static final TypedKey<DialogDefinition> MENU = TypedKey.withRegistry(RegistryKey.DIALOG, "myplugin:menu");
+
 @Override
 public void onLoad(final PluginContext ctx) {
-    final DialogRegistry dialogs = ctx.server().registries().dialogs();
-    dialogs.register(Key.key("myplugin", "menu"), myMenu());
-    dialogs.addToPauseScreen(Key.key("myplugin", "menu"));
-    dialogs.addToQuickActions(Key.key("myplugin", "menu"));
+    final WritableRegistry<DialogDefinition> dialogs = ctx.server().registries().writable(RegistryKey.DIALOG);
+    dialogs.register(MENU, myMenu(), this);
+    dialogs.addToTag(DialogTagKeys.PAUSE_SCREEN_ADDITIONS, MENU, this);
+    dialogs.addToTag(DialogTagKeys.QUICK_ACTIONS, MENU, this);
 }
 
 // later, anywhere:
-player.showDialog(Dialog.reference(Key.key("myplugin", "menu")));
+player.showDialog(Dialog.reference(MENU));
 ```
 
-Register them in `onLoad()`: players who are already connected only learn about a new entry the
-next time they go through the configuration phase. Remove them in `onDisable()` with
-`dialogs.removeFromMenus(key)` then `dialogs.unregister(key)`.
+Register them in `onLoad()`: a change made once players are connected sends them back through the
+configuration phase to receive it. Your dialogs and your tag changes are removed automatically when
+the plugin is disabled.
 
-`dialogs.registerFromJson(key, json)` accepts a dialog written in the vanilla datapack format.
+`dialogs.registerFromJson(key, json, this)` accepts a dialog written in the vanilla data pack format,
+and `dialogs.overwrite(key, dialog, this)` replaces an existing one, a vanilla one included (it comes
+back when your plugin stops).

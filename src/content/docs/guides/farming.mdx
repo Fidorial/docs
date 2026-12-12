@@ -1,0 +1,149 @@
+---
+title: Farming
+description: Follow and cancel what happens on farmland, add plants, seeds, fertilizers and tillable soils, and replace the farming engine.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Farming covers soil (tilled, watered, dried out, trampled), the plants growing on it (crops, stems,
+canes, saplings…), fertilizers and harvests. As with [redstone](/guides/redstone/), a plugin works at
+three levels: **events**, **behaviours** of block types, and the **engine**.
+
+## Farming events
+
+Every farming event is a `FarmingEvent` (`world()`, `position()`, `block()`), posted on the thread of
+the region owning the block, before the change, and only built while a listener is subscribed to it.
+All of them are cancellable.
+
+| Event | Posted when… |
+| --- | --- |
+| `SoilTillEvent` | a player is about to till a block with a hoe. |
+| `SoilMoistureEvent` | farmland is about to get wetter (water, rain) or drier. |
+| `SoilRevertEvent` | farmland is about to turn back into dirt (dried out with nothing planted…). |
+| `SoilTrampleEvent` | an entity landing on farmland is about to trample it (a `SoilRevertEvent`). |
+| `PlantGrowEvent` | a plant is about to grow: a crop reaching its next stage, a cane growing one block… |
+| `PlantFertilizeEvent` | a fertilizer is about to be used on a block. |
+| `HarvestEvent` | a farming block is about to drop what it gives; `drops()` can be changed. |
+
+```java
+// Nobody tramples crops any more.
+ctx.events().subscribe(SoilTrampleEvent.class, event -> event.setCancelled(true));
+
+// Plants stop growing during thunderstorms.
+ctx.events().subscribe(PlantGrowEvent.class, event -> {
+    if (event.world().weather().isThundering()) {
+        event.setCancelled(true);
+    }
+});
+```
+
+## A plant of your own
+
+Growing is not a property of every block: stone never changes, wheat ripens. The farming side of a
+block type is a `FarmingBehaviour`, attached in the `FarmingRegistry`; a block type with none never
+grows, always stands, drops nothing and ignores fertilizer.
+
+Here, the chorus flower (which the server leaves inert) becomes a crop of the End: planted on end
+stone with popped chorus fruit, it ripens stage by stage and gives chorus fruits.
+
+```java
+public final class ChorusSprout implements FarmingBehaviour {
+
+    private static boolean isRipe(final BlockData state) {
+        return !(state instanceof final Ageable ageable) || ageable.getAge() >= ageable.getMaximumAge();
+    }
+
+    private static BlockData older(final BlockData state) {
+        return state instanceof final Ageable ageable ? ageable.withAge(ageable.getAge() + 1) : state;
+    }
+
+    @Override
+    public boolean ticksRandomly(final BlockData state) {
+        return !isRipe(state);
+    }
+
+    @Override
+    public void randomTick(final FarmingWorld world, final BlockPosition position, final BlockData state) {
+        if (world.random().nextInt(4) == 0) {
+            world.grow(position, older(state));          // posts PlantGrowEvent
+        }
+    }
+
+    @Override
+    public boolean canSurvive(final FarmingWorld world, final BlockPosition position, final BlockData state) {
+        final BlockData below = world.blockAt(position.relative(BlockFace.DOWN));
+        return below != null && below.key().equals(BlockTypeKeys.END_STONE);
+    }
+
+    @Override
+    public boolean canFertilize(final FarmingWorld world, final BlockPosition position, final BlockData state) {
+        return !isRipe(state);
+    }
+
+    @Override
+    public void fertilize(final FarmingWorld world, final BlockPosition position, final BlockData state) {
+        world.grow(position, position, older(state), true);
+    }
+
+    @Override
+    public List<ItemStack> drops(final FarmingWorld world, final BlockPosition position, final BlockData state,
+                                 final ItemStack tool) {
+        if (!isRipe(state)) {
+            return List.of(ItemStack.of(ItemKeys.POPPED_CHORUS_FRUIT));
+        }
+        return List.of(ItemStack.of(ItemKeys.CHORUS_FRUIT, 1 + world.random().nextInt(3)),
+                ItemStack.of(ItemKeys.POPPED_CHORUS_FRUIT));
+    }
+}
+```
+
+```java
+@Override
+public void onEnable() {
+    final FarmingRegistry farming = ctx.server().registries().farming();
+    farming.attach(BlockTypeKeys.CHORUS_FLOWER, new ChorusSprout(), this);
+    farming.seed(ItemKeys.POPPED_CHORUS_FRUIT, BlockTypeKeys.CHORUS_FLOWER, this);   // the item that plants it
+}
+```
+
+| `FarmingBehaviour` method | Purpose |
+| --- | --- |
+| `ticksRandomly(state)`, `randomTick(...)` | Whether the block gets random ticks, and what it does on one (grow, dry out…). |
+| `tick(...)` | A tick the block scheduled with `world.scheduleTick(...)`. |
+| `canSurvive(...)` | Whether the block can stand there; asked before it is planted and whenever a neighbour changes. A block that cannot stand any more is destroyed and drops its harvest. |
+| `canFertilize(...)`, `fertilize(...)` | What a fertilizer does. |
+| `drops(world, position, state, tool)` | What the block gives when harvested. |
+
+Behaviours run on the thread of the region owning the block. The `FarmingWorld` they receive reads
+light, sky, rain and water around a block, grows plants (`grow`, which posts `PlantGrowEvent`),
+changes and destroys blocks, harvests them and drops items. Reading it is allowed from any thread.
+
+## Items and soils
+
+The registry also says what items do to the land:
+
+```java
+final FarmingRegistry farming = ctx.server().registries().farming();
+
+farming.fertilizer(ItemKeys.DRAGON_BREATH, this);              // works like bone meal
+farming.hoe(ItemKeys.TRIDENT, this);                            // tills like a hoe
+final BlockData farmland = Objects.requireNonNull(Blocks.data("minecraft:farmland"));
+farming.tillable(BlockTypeKeys.MYCELIUM, () -> farmland, this); // hoes turn mycelium into farmland
+```
+
+`plant(item)`, `isFertilizer(item)`, `isHoe(item)` and `tillage(soil)` read it back.
+
+Everything attached with your plugin as its owner (behaviours, seeds, fertilizers, hoes, soils) is
+detached when it is disabled, and the vanilla behaviour it replaced comes back.
+
+## Replacing the engine
+
+Which blocks get a random tick and when, how a change reaches the plants around it, and what the
+items of players do, is the `FarmingEngine` [service](/guides/services/#replaceable): a plugin can
+replace it, or wrap the built-in one, without touching the behaviours. `engine.world(world)` gives
+the `FarmingWorld` of a loaded world.
+
+<Aside type="note">
+	Plants only grow in the active parts of a world: around players, forced chunks and the other
+	tickets that keep a [region](/guides/threads/) running.
+</Aside>

@@ -1,0 +1,148 @@
+---
+title: Registres
+description: Lire les registres vanilla, ajouter tes biomes, types de dimension, types de chat, dialogues et enchantements, et modifier les tags.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Un **registre** associe des clés aux valeurs d'un type de chose : blocs, items, biomes, types de
+dégâts, sons… Fidorial charge les registres vanilla au démarrage, puis les tags des data packs de
+`world/datapacks/`. Les plugins lisent tous les registres, et complètent certains d'entre eux.
+
+## Les clés
+
+Les entrées d'un registre s'adressent par des `TypedKey`, liées à leur registre pour que les recherches
+soient typées. Chaque entrée vanilla a une constante générée dans `fr.fidorial.registry.keys` :
+`BlockTypeKeys`, `ItemKeys`, `BiomeKeys`, `EntityTypeKeys`, `MobEffectKeys`, `EnchantmentKeys`,
+`GameRuleKeys`, `SoundEventKeys`, `DamageTypeKeys`… et les tags dans `BlockTypeTagKeys`, `ItemTagKeys`,
+`BiomeTagKeys`…
+
+Pour une entrée à toi, construis la clé :
+
+```java
+public static final TypedKey<BiomeDefinition> CENDRES =
+        TypedKey.withRegistry(RegistryKey.BIOME, "monplugin:plaines_cendreuses");
+```
+
+`typedKey.key()` donne la `Key` Adventure toute simple.
+
+## Lire un registre
+
+```java
+final Registry<BiomeDefinition> biomes = ctx.server().registries().registry(RegistryKey.BIOME);
+
+biomes.get(BiomeKeys.PLAINS);                         // lève une exception s'il manque
+biomes.find(CENDRES);                                 // Optional
+biomes.keys();                                        // toutes les clés, dans l'ordre réseau
+biomes.isTagged(CENDRES, BiomeTagKeys.IS_OVERWORLD);
+biomes.tag(BiomeTagKeys.IS_OVERWORLD);                // les membres d'un tag
+biomes.isCustom(CENDRES);                             // ajouté ou remplacé par un plugin ?
+```
+
+## Les registres modifiables
+
+Cinq registres acceptent des entrées des plugins, via `registries().writable(...)` :
+
+| Registre | Valeur | Constructeur |
+| --- | --- | --- |
+| `RegistryKey.BIOME` | `BiomeDefinition` | `BiomeDefinition.builder(clé)` |
+| `RegistryKey.DIMENSION_TYPE` | `DimensionTypeDefinition` | `DimensionTypeDefinition.builder(clé)` |
+| `RegistryKey.CHAT_TYPE` | `ChatTypeDefinition` | `ChatTypeDefinition.builder(clé)`, voir [Chat](/fr/guides/chat/#les-types-de-chat) |
+| `RegistryKey.DIALOG` | `DialogDefinition` | les records de dialogue, voir [Dialogues](/fr/guides/dialogs/#dialogues-enregistrés-et-menu-pause) |
+| `RegistryKey.ENCHANTMENT` | `EnchantmentDefinition` | `registries().enchantments().define(clé)`, voir [Enchantements](/fr/guides/enchantments/) |
+
+| Méthode de `WritableRegistry` | Effet |
+| --- | --- |
+| `register(clé, valeur, plugin)`, `register(valeur, plugin)` | Ajoute une nouvelle entrée. Lève une exception si la clé est prise. |
+| `overwrite(clé, valeur, plugin)` | Remplace une entrée, vanilla comprise. |
+| `registerFromJson(clé, json, plugin)` | Lit une entrée écrite au format des data packs vanilla. |
+| `unregister(clé)` | Retire une entrée, ou remet la valeur vanilla. |
+| `addToTag(tag, clé, plugin)`, `removeFromTag(tag, clé, plugin)` | Modifie un tag, en le créant si besoin. |
+
+Tout ce qu'un plugin a fait est défait quand il est désactivé : ses entrées retirées, les valeurs
+vanilla qu'il avait remplacées remises, ses changements de tags annulés, quoi qu'aient fait les autres
+plugins entre-temps.
+
+<Aside type="caution" title="Enregistre dans onLoad()">
+	Ces registres sont envoyés aux clients pendant leur connexion. Un changement fait une fois des
+	joueurs connectés les renvoie tous en phase de configuration pour le recevoir. Fais tes changements
+	dans `onLoad()`.
+</Aside>
+
+## Les biomes
+
+```java
+@Override
+public void onLoad(final PluginContext ctx) {
+    final WritableRegistry<BiomeDefinition> biomes = ctx.server().registries().writable(RegistryKey.BIOME);
+    biomes.register(BiomeDefinition.builder(CENDRES)
+            .temperature(2.0F)
+            .downfall(0.0F)
+            .hasPrecipitation(false)
+            .effects(effects -> effects.waterColor(0x8C2E00).grassColor(0x6B4423))
+            .skyColor(0x992200)
+            .fogColor(0x3F1A0A)
+            .build(), this);
+    biomes.addToTag(BiomeTagKeys.IS_OVERWORLD, CENDRES, this);
+}
+```
+
+Le constructeur règle aussi les particules et sons d'ambiance, la musique de fond, le modificateur de
+couleur de l'herbe et les attributs d'environnement. Un [générateur de monde](/fr/guides/worlds/#écrire-un-générateur)
+place le biome avec `chunk.setBiome(...)` ; `/fillbiome` marche aussi avec lui.
+
+## Les types de dimension
+
+Un type de dimension dit comment se comporte un monde : sa hauteur, s'il a un ciel ou un plafond, sa
+lumière, où marchent les lits et les ancres de réapparition…
+
+```java
+public static final DimensionTypeDefinition CAVERNES = DimensionTypeDefinition
+        .builder(TypedKey.withRegistry(RegistryKey.DIMENSION_TYPE, "monplugin:cavernes"))
+        .hasSkylight(false)
+        .hasCeiling(true)
+        .ambientLight(0.1F)
+        .hasFixedTime(true)
+        .monsterSpawnLightLevel(IntProvider.constant(7))
+        .logicalHeight(128)
+        .bounds(0, 256)
+        .infiniburn(BlockTypeTagKeys.INFINIBURN_OVERWORLD)
+        .skybox(Skybox.NONE)
+        .build();
+
+@Override
+public void onLoad(final PluginContext ctx) {
+    ctx.server().registries().writable(RegistryKey.DIMENSION_TYPE).register(CAVERNES, this);
+}
+```
+
+Un monde l'utilise quand son générateur le dit :
+
+```java
+public final class CavernesGenerator implements WorldGenerator {
+    @Override
+    public void generate(final GeneratedChunk chunk) { /* ... */ }
+
+    @Override
+    public DimensionTypeDefinition dimensionType() {
+        return CAVERNES;
+    }
+}
+```
+
+## Les autres registres
+
+Les autres registres sont en lecture seule. Quelques-uns ont leur propre registre, hors de
+`registry(...)`, parce que les plugins y ajoutent plus que des données :
+
+| Méthode | Ce qu'y ajoutent les plugins | Guide |
+| --- | --- | --- |
+| `registries().items()` | leurs propres items | [Items et inventaires](/fr/guides/items/#tes-propres-items) |
+| `registries().mobs()` | des mobs, et des comportements greffés sur ceux de vanilla | [Mobs et effets personnalisés](/fr/guides/mobs/) |
+| `registries().effects()` | des effets de potion | [Mobs et effets personnalisés](/fr/guides/mobs/#effets-de-potion) |
+| `registries().enchantments()` | des comportements d'enchantement | [Enchantements](/fr/guides/enchantments/) |
+| `registries().recipes()` | des recettes de craft | [Recettes](/fr/guides/recipes/) |
+| `registries().redstone()` | des comportements de redstone pour les blocs | [Redstone](/fr/guides/redstone/) |
+| `registries().farming()` | des comportements agricoles, des graines, des engrais | [Agriculture](/fr/guides/farming/) |
+| `registries().portals()` | des types de portail | [Portails](/fr/guides/portals/) |
+| `registries().permissions()` | des nœuds de permission | [Permissions](/fr/guides/permissions/) |
