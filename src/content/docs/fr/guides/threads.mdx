@@ -12,8 +12,10 @@ thread principal qui fait tourner tout le monde. Le serveur s'inspire de Folia.
 
 Un monde est découpé en **sections**, des carrés de 32×32 chunks par défaut (réglable avec
 `threading.region-section-shift` dans la [configuration du serveur](/fr/reference/configuration/#threading)).
-Les sections ne bougent jamais : le jeu y range ce qu'il stocke par section, comme les ticks de blocs
-planifiés.
+Les sections forment une grille fixe : une section ne change jamais de place, car le jeu range
+certaines de ses données par section, comme les ticks de blocs planifiés. Ce qui suit un joueur, c'est
+l'ensemble des sections utilisées : à mesure que les chunks se chargent devant lui, les sections
+correspondantes sont créées, et celles qu'il laisse derrière lui sont libérées une fois inactives.
 
 Une **région** est un groupe de sections proches les unes des autres, tické par un seul thread à la
 fois :

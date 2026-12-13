@@ -19,7 +19,8 @@ ctx.events().subscribe(PlayerJoinEvent.class, event ->
 ```
 
 The listener is called every time the event is posted. `subscribe` returns a `Subscription`,
-useful to [unsubscribe](#unsubscribing) later.
+useful to [unsubscribe](#unsubscribing) later. To subscribe several handlers at once, group them
+in a [listener class](#several-handlers-in-one-class).
 
 ## Cancelling an action
 
@@ -110,6 +111,53 @@ messages as well as the others.
 	Redstone and farming events are only built while at least one listener is subscribed to them, so
 	they cost nothing when nobody listens. Subscribe to the narrowest type you need.
 </Aside>
+
+## Several handlers in one class
+
+To keep related handlers together, put them in a class that implements `Listener`, one method
+annotated with `@EventHandler` per event, and subscribe them all at once with `register`:
+
+```java
+public final class ProtectionListener implements Listener {
+
+    @EventHandler
+    public void onJoin(final PlayerJoinEvent event) {
+        event.player().sendMessage(Component.text("This area is protected."));
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onBreak(final BlockBreakEvent event) {
+        if (event.position().blockY() < 0) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlace(final BlockPlaceEvent event) {
+        // observe only
+    }
+}
+```
+
+```java
+@Override
+public void onEnable() {
+    ctx.events().register(new ProtectionListener());
+}
+```
+
+- A handler takes exactly one parameter, the event it observes (its subtypes are delivered too),
+  and returns `void`. It may be private or static.
+- `priority` is `NORMAL` unless you say otherwise. With `ignoreCancelled = true`, the handler is
+  skipped while the event is cancelled, which spares you the `isCancelled()` check. It has no effect
+  on events that cannot be cancelled.
+- Methods inherited from a superclass count too. An override without `@EventHandler` is not a
+  handler.
+- Every method is checked before anything is subscribed. A class with no handler, or with a handler
+  that takes the wrong parameters or returns a value, makes `register` throw an
+  `IllegalArgumentException`, and none of its handlers is subscribed.
+- `register` returns a single `Subscription` that releases every handler of the class. Each handler
+  is an ordinary subscription, so the [same rules](#unsubscribing) apply when the plugin is disabled.
 
 ## Which thread?
 

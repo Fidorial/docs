@@ -19,7 +19,8 @@ ctx.events().subscribe(PlayerJoinEvent.class, event ->
 ```
 
 Le listener est appelé à chaque publication de l'événement. `subscribe` renvoie une `Subscription`,
-utile pour [se désabonner](#se-désabonner) plus tard.
+utile pour [se désabonner](#se-désabonner) plus tard. Pour abonner plusieurs handlers d'un coup,
+regroupe-les dans une [classe listener](#plusieurs-handlers-dans-une-classe).
 
 ## Annuler une action
 
@@ -110,6 +111,55 @@ messages signés.
 	Les événements de redstone et d'agriculture ne sont construits que si au moins un listener y est
 	abonné : ils ne coûtent rien quand personne n'écoute. Abonne-toi au type le plus précis possible.
 </Aside>
+
+## Plusieurs handlers dans une classe
+
+Pour garder ensemble des handlers qui vont de pair, mets-les dans une classe qui implémente
+`Listener`, une méthode annotée `@EventHandler` par événement, et abonne-les tous d'un coup avec
+`register` :
+
+```java
+public final class ProtectionListener implements Listener {
+
+    @EventHandler
+    public void onJoin(final PlayerJoinEvent event) {
+        event.player().sendMessage(Component.text("Cette zone est protégée."));
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onBreak(final BlockBreakEvent event) {
+        if (event.position().blockY() < 0) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlace(final BlockPlaceEvent event) {
+        // observer seulement
+    }
+}
+```
+
+```java
+@Override
+public void onEnable() {
+    ctx.events().register(new ProtectionListener());
+}
+```
+
+- Un handler prend exactement un paramètre, l'événement qu'il observe (ses sous-types lui sont aussi
+  livrés), et renvoie `void`. Il peut être privé ou statique.
+- `priority` vaut `NORMAL` sauf indication contraire. Avec `ignoreCancelled = true`, le handler est
+  sauté tant que l'événement est annulé, ce qui t'épargne le test `isCancelled()`. C'est sans effet
+  sur les événements qu'on ne peut pas annuler.
+- Les méthodes héritées d'une superclasse comptent aussi. Une redéfinition sans `@EventHandler`
+  n'est pas un handler.
+- Toutes les méthodes sont vérifiées avant le moindre abonnement. Une classe sans handler, ou avec un
+  handler qui prend de mauvais paramètres ou renvoie une valeur, fait lever une
+  `IllegalArgumentException` à `register`, et aucun de ses handlers n'est abonné.
+- `register` renvoie une seule `Subscription`, qui libère tous les handlers de la classe. Chaque
+  handler est un abonnement ordinaire : les [mêmes règles](#se-désabonner) s'appliquent quand le
+  plugin est désactivé.
 
 ## Sur quel thread ?
 
