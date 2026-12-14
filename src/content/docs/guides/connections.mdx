@@ -1,0 +1,177 @@
+---
+title: Connections
+description: Follow a client from its handshake to its disconnection, rewrite what proxies and bridges send, vouch for an identity, and attach your own data to a connection.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+## From handshake to disconnection
+
+A `Connection` follows a client from the first packet it sends until it leaves. It is the same
+object all along: `event.connection()` hands it over in the events below, and `player.connection()`
+returns it once the client plays.
+
+The events of a connection, in the order they come:
+
+1. `ConnectionHandshakeEvent`: the client opens the connection. Server list pings go through it too.
+2. `ServerStatusRequestEvent`: only for a server list ping, which ends there.
+3. `PlayerPreLoginEvent`: the client gives the name it logs in with, before anyone checks who it is.
+4. The identity is checked, by Mojang, by the Velocity proxy, or by a plugin that
+   [vouches for it](#vouching-for-an-identity). Then `PlayerLoginAttemptEvent` decides whether the
+   player gets in (see [Refusing a connection](/guides/events/#refusing-a-connection)).
+5. `PlayerJoinEvent`, the game, then `PlayerQuitEvent`.
+6. `ConnectionCloseEvent`: the connection has closed, whether or not the client made it into the game.
+
+| Method | What it gives |
+| --- | --- |
+| `address()` | The client's address. Behind a proxy, the address the proxy forwarded rather than its own. |
+| `virtualHost()` | The host name and port the client says it connected to, once the handshake is read. |
+| `protocolVersion()` | The protocol version announced in the handshake. |
+| `isActive()` | Whether the client is still connected. |
+| `disconnect(reason)` | Disconnects the client with a message. |
+| `attribute(...)`, `setAttribute(...)` | Your own data, attached to the connection ([see below](#attaching-data-to-a-connection)). |
+
+## The handshake
+
+`ConnectionHandshakeEvent` is posted when a client opens a connection, before anything else it sends
+is read. It says what the client wants (`intent()`: `STATUS` for a server list ping, `LOGIN`, or
+`TRANSFER` when another server sent it here), with its protocol version, and the host name and port it
+typed.
+
+Proxies and bridges pass data along by appending it to the host name. A listener can read it and
+rewrite the host name the server and the next listeners see:
+
+```java
+ctx.events().subscribe(ConnectionHandshakeEvent.class, event -> {
+    final String hostname = event.hostname();
+    final int cut = hostname.indexOf('\0');
+    if (cut >= 0) {
+        event.setHostname(hostname.substring(0, cut));
+    }
+});
+```
+
+A bridge that knows the real address of the client sets it with `setAddress(...)`: bans, logs and
+`connection.address()` use it from then on. `refuse(reason)` turns the client away: a login is
+disconnected with the reason, a server list ping is closed without an answer.
+
+## Waiting for a check
+
+The connection events run on the **network thread** of the connection, which must not be blocked. To
+decide once a slow check is done (a database, a web service), hand the work to `delayUntil(...)`:
+
+```java
+ctx.events().subscribe(ConnectionHandshakeEvent.class, event -> {
+    if (event.intent() == ConnectionHandshakeEvent.Intent.STATUS) {
+        return;
+    }
+    final InetAddress address = event.address().getAddress();
+    event.delayUntil(blocklist.isBlocked(address).thenAccept(blocked -> {
+        if (blocked) {
+            event.refuse(Component.text("Connections from your network are not accepted."));
+        }
+    }));
+});
+```
+
+Here `blocklist` is a service of your plugin that answers with a `CompletableFuture`.
+
+- Nothing else the client sends is read until every stage passed to `delayUntil` has completed. The
+  server then reads the event again, with the changes made to it in the meantime: change it **before**
+  your stage completes, as `thenAccept` does above.
+- A stage that completes with an exception refuses the connection.
+- Call `delayUntil` while the listener runs. Once every listener has run, it throws an
+  `IllegalStateException`.
+- The waiting counts towards the 30 seconds a client has to reach the game. Past that, it is
+  disconnected.
+
+`PlayerPreLoginEvent` offers the same `delayUntil(...)` and `refuse(...)`.
+
+## Vouching for an identity
+
+In `PlayerPreLoginEvent`, the server knows only the name the client asks for (`username()`). It then
+checks the client's identity with Mojang in online mode, or takes the one Velocity forwards. A plugin
+that knows the identity by other means, such as a bridge for other editions of the game, vouches for it
+with `authenticate(profile)`: the server skips its own check and logs the client in with that profile,
+skin included.
+
+The bridge below appends a token to the host name. The handshake checks it while the connection waits,
+and keeps the profile on the connection. The pre-login then vouches for it:
+
+```java
+private static final ConnectionAttribute<PlayerProfile> BRIDGED =
+        ConnectionAttribute.of(Key.key("myplugin", "bridged"), PlayerProfile.class);
+
+@Override
+public void onEnable() {
+    ctx.events().subscribe(ConnectionHandshakeEvent.class, event -> {
+        final String hostname = event.hostname();
+        final int cut = hostname.indexOf('\0');
+        if (cut < 0) {
+            return; // a client that connected directly
+        }
+        event.setHostname(hostname.substring(0, cut));
+        final String token = hostname.substring(cut + 1);
+        event.delayUntil(verifier.verify(token).thenAccept(profile ->
+                event.connection().setAttribute(BRIDGED, profile)));
+    });
+
+    ctx.events().subscribe(PlayerPreLoginEvent.class, event ->
+            event.connection().attribute(BRIDGED).ifPresent(event::authenticate));
+}
+```
+
+`PlayerLoginAttemptEvent` follows, whoever established the identity, and its `authenticated()` is
+`true` for a vouched profile.
+
+<Aside type="caution">
+	The server lets the client play as whoever the profile names. Only vouch for an identity you checked
+	yourself, here with a token your bridge signs and `verifier` verifies.
+</Aside>
+
+## Attaching data to a connection
+
+A `ConnectionAttribute` names a value and gives its type. Create it once, with a key in your plugin's
+namespace so that it never collides with another plugin's:
+
+```java
+private static final ConnectionAttribute<PlayerProfile> BRIDGED =
+        ConnectionAttribute.of(Key.key("myplugin", "bridged"), PlayerProfile.class);
+```
+
+`setAttribute(attribute, value)` attaches a value and returns the one attached before, if any; `null`
+removes it. `attribute(attribute)` reads it back. Attributes can be read and written from any thread,
+and live as long as the connection: from the handshake to the game, and still in `ConnectionCloseEvent`.
+
+## When the connection closes
+
+`ConnectionCloseEvent` is posted on the network thread once a connection that came to log in has
+closed, whether or not the client made it into the game. A player who was playing gets their
+`PlayerQuitEvent` first. Server list pings do not post it.
+
+```java
+ctx.events().subscribe(ConnectionCloseEvent.class, event ->
+        event.connection().attribute(BRIDGED).ifPresent(profile ->
+                ctx.logger().info("The bridged session of {} is over", profile.name())));
+```
+
+## Network settings
+
+`ctx.server().network()` says how the server meets its clients:
+
+| Method | What it gives |
+| --- | --- |
+| `port()` | The port the server listens on. |
+| `onlineMode()` | Whether players are authenticated with Mojang. |
+| `proxyMode()` | `NONE` for direct connections, `VELOCITY` behind a Velocity proxy. |
+| `proxyProtocol()` | Whether every connection starts with a PROXY protocol header ([HAProxy](/getting-started/server/#haproxy-and-load-balancers)). |
+
+## Limits the server enforces
+
+- **One session per UUID.** A client logging in with the UUID of a player who is already connected
+  is refused ("already connected") once `PlayerLoginAttemptEvent` has let it in. The player already
+  in the game stays.
+- **30 seconds to reach the game.** A connection still in the handshake, the login or the
+  configuration after 30 seconds is closed.
+- **Keep-alives.** A client that has not answered a keep-alive by the time the next one is sent, 10
+  seconds later, is disconnected.

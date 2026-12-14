@@ -86,7 +86,8 @@ player.execute(() -> {
 | `respawnPoint()`, `setRespawnPoint(...)`, `respawn()` | Respawn point; force a respawn from the death screen. |
 | `inventory()`, `enderChest()`, `heldItem()`, `equipment(slot)` | See [Items and inventories](/guides/items/). |
 | `input()` | Keys currently pressed (forward, jump, sneak…). |
-| `ping()`, `address()`, `profile()`, `clientBrand()` | Connection details. |
+| `ping()`, `address()`, `profile()`, `clientBrand()`, `connection()` | Connection details; `connection()` is the player's [connection](/guides/connections/). |
+| `setProfileProperties(properties)` | Replaces the properties of the profile, such as the `textures` one carrying the skin. The others see the change at once; the player's own client only after logging in again. |
 | `activePostEffects()`, `activatePostEffect(key)`, `clearActivePostEffects()` | Post effects (resource pack shaders). |
 | `kick(reason)`, `transfer(host, port)` | Disconnect the player, or send them to another server ([guide](/guides/messaging/#transfers)). |
 | `isOperator()`, `setOperator(b)` | Operator status (saved in `ops.json`). |

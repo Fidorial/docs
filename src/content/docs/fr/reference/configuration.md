@@ -43,6 +43,8 @@ en sections.
 | `accepts-transfers`                | `false` | Laisser entrer les joueurs envoyés par un autre serveur avec `/transfer` (ou un paquet de transfert). Avec `false`, ils sont déconnectés.                                  |
 | `proxy.mode`                       | `none`  | `none` pour les connexions directes, `velocity` derrière un proxy Velocity (forwarding moderne).                                                                           |
 | `proxy.secret`                     | vide    | Le `forwarding.secret` de Velocity. Obligatoire quand `mode` vaut `velocity`.                                                                                              |
+| `proxy-protocol.enabled`           | `false` | Chaque connexion commence par un en-tête du protocole PROXY, v1 ou v2, envoyé par HAProxy ou un répartiteur de charge, dont l'adresse devient celle du joueur. Les clients ne peuvent alors se connecter qu'à travers lui ([guide](/fr/getting-started/server/#haproxy-et-répartiteurs-de-charge)). |
+| `proxy-protocol.trusted-proxies`   | vide    | Adresses IP ou blocs CIDR depuis lesquels se connectent les proxys, comme `[10.0.0.0/8, 2001:db8::/32]`. Les connexions venues d'ailleurs sont fermées. Vide, l'en-tête est accepté depuis n'importe quelle adresse. |
 
 ### `status`
 

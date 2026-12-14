@@ -156,6 +156,8 @@ locally never looks.
 
 ## Behind a proxy
 
+### Velocity
+
 Fidorial supports [Velocity](https://velocitypowered.com/) modern forwarding. In `config/fidorial.yaml`:
 
 ```yaml
@@ -168,3 +170,27 @@ network:
 and set `player-info-forwarding-mode = "modern"` in `velocity.toml`. Players are then authenticated by
 the proxy, whatever `online-mode` says. To accept players sent by
 another server with `/transfer`, set `network.accepts-transfers` to `true`.
+
+### HAProxy and load balancers
+
+Load balancers and anti-DDoS services (HAProxy, nginx, Traefik, TCPShield…) tell the server the real
+address of each client with the PROXY protocol. Turn it on in `config/fidorial.yaml`:
+
+```yaml
+network:
+  proxy-protocol:
+    enabled: true
+    trusted-proxies: [10.0.0.0/8]
+```
+
+and, with HAProxy, add `send-proxy-v2` (or `send-proxy`) to the `server` line: both versions of the
+header are read. The address it carries becomes the player's, for bans and logs.
+
+- While it is on, every connection must start with the header: clients can no longer connect
+  directly, only through the proxy.
+- `trusted-proxies` lists the addresses the proxies connect from, as IP addresses or CIDR blocks.
+  Connections from anywhere else are closed before anything is read. Left empty (the default), the
+  header is accepted from any address: then make sure only the proxies can reach the port, or anyone
+  could claim any address.
+- It works alongside Velocity: a Velocity proxy can sit behind a load balancer, and the address
+  Velocity forwards then wins.

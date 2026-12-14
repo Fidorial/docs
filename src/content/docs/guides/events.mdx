@@ -169,9 +169,10 @@ that is not the same thread:
   `PlayerMoveEvent`, the item events (`PlayerUseItemEvent`, `PlayerDropItemEvent`…), attacks and
   damage (`PlayerAttackEntityEvent`, `EntityDamageEvent`), mob, redstone, farming and portal events.
   You can change the block or the entity directly in the listener.
-- **A network thread**: chat (`PlayerChatEvent`), login (`PlayerLoginAttemptEvent`), the server list
-  ping (`ServerStatusRequestEvent`), dialog buttons (`PlayerDialogActionEvent`) and
-  `PlayerQuitEvent`.
+- **A network thread**: the [connection events](/guides/connections/) (`ConnectionHandshakeEvent`,
+  `PlayerPreLoginEvent`, `ConnectionCloseEvent`), chat (`PlayerChatEvent`), login
+  (`PlayerLoginAttemptEvent`), the server list ping (`ServerStatusRequestEvent`), dialog buttons
+  (`PlayerDialogActionEvent`) and `PlayerQuitEvent`.
 - **The thread that starts or stops the server**: `ServerStartedEvent` and `ServerStoppingEvent`.
 
 For the others (`GameRuleChangeEvent`, for instance, comes from whoever changes the rule), assume
@@ -224,6 +225,10 @@ A banned player, or one missing from the whitelist, arrives already refused in t
 listener can let them in with `setCancelled(false)`. The event also says whether the player was
 authenticated (`authenticated()`) and whether another server sent them here (`transferred()`); it can
 read a cookie from the client before deciding (see [Plugin messages and transfers](/guides/messaging/#cookies)).
+
+A client whose UUID is already playing is refused after the event, whatever the listeners decided: the
+player in the game stays. To act earlier, before the identity is even checked, see
+[Connections](/guides/connections/).
 
 ## Customising the server list
 
@@ -286,10 +291,18 @@ All events live in `fr.fidorial.event` and its subpackages. ✔ marks the cancel
 | `server.ServerStatusRequestEvent` | | a client asks for the status shown in the server list. |
 | `server.GameRuleChangeEvent` | ✔ | right before a game rule changes, server-wide or in one world. `setNewValue(...)` changes the value applied. |
 
+### Connections
+
+| Event | | Posted when… |
+| --- | :---: | --- |
+| `connection.ConnectionHandshakeEvent` | ✔ | a client opens a connection, server list pings included. The host name and the address can be rewritten. |
+| `connection.ConnectionCloseEvent` | | a connection that came to log in has closed, after `PlayerQuitEvent` for a player. |
+
 ### Players
 
 | Event | | Posted when… |
 | --- | :---: | --- |
+| `player.PlayerPreLoginEvent` | ✔ | a client gives its name, before its identity is checked. A plugin can vouch for it. |
 | `player.PlayerLoginAttemptEvent` | ✔ | a client tries to log in. |
 | `player.PlayerJoinEvent` | | a player has entered the world. |
 | `player.PlayerQuitEvent` | | a player leaves the world. |

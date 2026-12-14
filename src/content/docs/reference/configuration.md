@@ -40,6 +40,8 @@ files by hand: the key names are almost the same, but grouped into sections.
 | `accepts-transfers`                | `false` | Let in players sent here by another server with `/transfer` (or a transfer packet). With `false`, they are disconnected.                      |
 | `proxy.mode`                       | `none`  | `none` for direct connections, `velocity` behind a Velocity proxy (modern forwarding).                                                        |
 | `proxy.secret`                     | empty   | Velocity's `forwarding.secret`. Required when `mode` is `velocity`.                                                                           |
+| `proxy-protocol.enabled`           | `false` | Every connection starts with a PROXY protocol header, v1 or v2, sent by HAProxy or a load balancer, whose address becomes the player's. Clients can then only connect through it ([guide](/getting-started/server/#haproxy-and-load-balancers)). |
+| `proxy-protocol.trusted-proxies`   | empty   | IP addresses or CIDR blocks the proxies connect from, such as `[10.0.0.0/8, 2001:db8::/32]`. Connections from anywhere else are closed. Empty accepts the header from any address. |
 
 ### `status`
 

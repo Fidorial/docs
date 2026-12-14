@@ -131,6 +131,7 @@ export default defineConfig({
                         {label: 'Farming', translations: {fr: 'Agriculture'}, slug: 'guides/farming'},
                         {label: 'Portals', translations: {fr: 'Portails'}, slug: 'guides/portals'},
                         {label: 'Maps', translations: {fr: 'Cartes'}, slug: 'guides/maps'},
+                        {label: 'Connections', translations: {fr: 'Connexions'}, slug: 'guides/connections'},
                         {
                             label: 'Plugin messages and transfers',
                             translations: {fr: 'Messages de plugin et transferts'},

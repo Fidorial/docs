@@ -118,6 +118,11 @@ Behaviours run on the thread of the region owning the block. The `FarmingWorld` 
 light, sky, rain and water around a block, grows plants (`grow`, which posts `PlantGrowEvent`),
 changes and destroys blocks, harvests them and drops items. Reading it is allowed from any thread.
 
+`harvest(...)` drops at once what a block gives. To replace a block yourself, roll its harvest first
+with `rollHarvest(...)`, which posts `HarvestEvent` and returns the stacks without dropping them, then
+drop them with `dropItem(...)` once the block has been replaced. The server does the same, so that a
+block left standing never gives its harvest too.
+
 ## Items and soils
 
 The registry also says what items do to the land:

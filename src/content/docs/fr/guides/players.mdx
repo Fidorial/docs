@@ -86,7 +86,8 @@ player.execute(() -> {
 | `respawnPoint()`, `setRespawnPoint(...)`, `respawn()` | Le point de réapparition ; forcer la réapparition depuis l'écran de mort. |
 | `inventory()`, `enderChest()`, `heldItem()`, `equipment(slot)` | Voir [Items et inventaires](/fr/guides/items/). |
 | `input()` | Les touches enfoncées en ce moment (avancer, sauter, s'accroupir…). |
-| `ping()`, `address()`, `profile()`, `clientBrand()` | Les infos de connexion. |
+| `ping()`, `address()`, `profile()`, `clientBrand()`, `connection()` | Les infos de connexion ; `connection()` est la [connexion](/fr/guides/connections/) du joueur. |
+| `setProfileProperties(properties)` | Remplace les propriétés du profil, comme `textures` qui porte la skin. Les autres voient le changement aussitôt ; le client du joueur lui-même seulement après s'être reconnecté. |
 | `activePostEffects()`, `activatePostEffect(key)`, `clearActivePostEffects()` | Les post-effets (shaders de resource pack). |
 | `kick(reason)`, `transfer(host, port)` | Déconnecter le joueur, ou l'envoyer vers un autre serveur ([guide](/fr/guides/messaging/#les-transferts)). |
 | `isOperator()`, `setOperator(b)` | Le statut d'opérateur (sauvegardé dans `ops.json`). |

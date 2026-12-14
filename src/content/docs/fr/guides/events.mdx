@@ -172,9 +172,11 @@ l'événement, ce n'est pas le même thread :
   attaques et les dégâts (`PlayerAttackEntityEvent`, `EntityDamageEvent`), les événements de mobs, de
   redstone, d'agriculture et de portails. Tu peux modifier le bloc ou l'entité directement dans le
   listener.
-- **Un thread réseau** : le chat (`PlayerChatEvent`), la connexion (`PlayerLoginAttemptEvent`), le ping
-  de la liste des serveurs (`ServerStatusRequestEvent`), les boutons de dialogue
-  (`PlayerDialogActionEvent`) et `PlayerQuitEvent`.
+- **Un thread réseau** : les [événements de connexion](/fr/guides/connections/)
+  (`ConnectionHandshakeEvent`, `PlayerPreLoginEvent`, `ConnectionCloseEvent`), le chat
+  (`PlayerChatEvent`), la connexion (`PlayerLoginAttemptEvent`), le ping de la liste des serveurs
+  (`ServerStatusRequestEvent`), les boutons de dialogue (`PlayerDialogActionEvent`) et
+  `PlayerQuitEvent`.
 - **Le thread qui démarre ou arrête le serveur** : `ServerStartedEvent` et `ServerStoppingEvent`.
 
 Pour les autres (`GameRuleChangeEvent`, par exemple, vient de celui qui change la règle), ne suppose
@@ -227,6 +229,10 @@ Un joueur banni, ou absent de la whitelist, arrive déjà refusé dans l'événe
 laisser entrer avec `setCancelled(false)`. L'événement dit aussi si le joueur a été authentifié
 (`authenticated()`) et si un autre serveur l'a envoyé ici (`transferred()`) ; il peut lire un cookie du
 client avant de décider (voir [Messages de plugin et transferts](/fr/guides/messaging/#les-cookies)).
+
+Un client dont l'UUID est déjà en jeu est refusé après l'événement, quoi qu'aient décidé les
+listeners : le joueur en jeu reste. Pour agir plus tôt, avant même que l'identité soit vérifiée, voir
+[Connexions](/fr/guides/connections/).
 
 ## Personnaliser la liste des serveurs
 
@@ -290,10 +296,18 @@ annulables.
 | `server.ServerStatusRequestEvent` | | un client demande le statut affiché dans la liste des serveurs. |
 | `server.GameRuleChangeEvent` | ✔ | juste avant qu'une règle du jeu change, pour tout le serveur ou un monde. `setNewValue(...)` change la valeur appliquée. |
 
+### Connexions
+
+| Événement | | Publié quand… |
+| --- | :---: | --- |
+| `connection.ConnectionHandshakeEvent` | ✔ | un client ouvre une connexion, pings de la liste des serveurs compris. Le nom d'hôte et l'adresse peuvent être réécrits. |
+| `connection.ConnectionCloseEvent` | | une connexion venue pour jouer s'est fermée, après `PlayerQuitEvent` pour un joueur. |
+
 ### Joueurs
 
 | Événement | | Publié quand… |
 | --- | :---: | --- |
+| `player.PlayerPreLoginEvent` | ✔ | un client donne son pseudo, avant que son identité soit vérifiée. Un plugin peut s'en porter garant. |
 | `player.PlayerLoginAttemptEvent` | ✔ | un client tente de se connecter. |
 | `player.PlayerJoinEvent` | | un joueur est entré dans le monde. |
 | `player.PlayerQuitEvent` | | un joueur quitte le monde. |
