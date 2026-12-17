@@ -168,9 +168,11 @@ l'événement, ce n'est pas le même thread :
 
 - **Le thread de la région** qui possède le bloc ou l'entité : les événements de blocs
   (`BlockBreakEvent`, `BlockPlaceEvent`, distributeurs, entonnoirs), `PlayerJoinEvent`,
-  `PlayerMoveEvent`, les événements d'items (`PlayerUseItemEvent`, `PlayerDropItemEvent`…), les
-  attaques et les dégâts (`PlayerAttackEntityEvent`, `EntityDamageEvent`), les événements de mobs, de
-  redstone, d'agriculture et de portails. Tu peux modifier le bloc ou l'entité directement dans le
+  `PlayerMoveEvent`, `PlayerTeleportEvent`, les clics sur les blocs et les entités
+  (`PlayerInteractBlockEvent`, `PlayerInteractEntityEvent`), les événements d'items
+  (`PlayerUseItemEvent`, `PlayerDropItemEvent`…), les attaques et les dégâts
+  (`PlayerAttackEntityEvent`, `EntityDamageEvent`), les événements de mobs, de redstone, de fluides,
+  d'agriculture et de portails. Tu peux modifier le bloc ou l'entité directement dans le
   listener.
 - **Un thread réseau** : les [événements de connexion](/fr/guides/connections/)
   (`ConnectionHandshakeEvent`, `PlayerPreLoginEvent`, `ConnectionCloseEvent`), le chat
@@ -282,133 +284,9 @@ if (!event.isCancelled()) {
 `post` distribue l'événement de façon synchrone, sur le thread appelant, et le renvoie tel que les
 listeners l'ont laissé.
 
-## Liste des événements
+## Trouver un événement
 
-Tous les événements sont dans `fr.fidorial.event` et ses sous-packages. ✔ marque ceux qui sont
-annulables.
-
-### Serveur
-
-| Événement | | Publié quand… |
-| --- | :---: | --- |
-| `server.ServerStartedEvent` | | le serveur a fini de démarrer (mondes chargés, plugins activés, réseau ouvert). |
-| `server.ServerStoppingEvent` | | le serveur commence à s'arrêter, avant d'expulser les joueurs et de désactiver les plugins. |
-| `server.ServerStatusRequestEvent` | | un client demande le statut affiché dans la liste des serveurs. |
-| `server.GameRuleChangeEvent` | ✔ | juste avant qu'une règle du jeu change, pour tout le serveur ou un monde. `setNewValue(...)` change la valeur appliquée. |
-
-### Connexions
-
-| Événement | | Publié quand… |
-| --- | :---: | --- |
-| `connection.ConnectionHandshakeEvent` | ✔ | un client ouvre une connexion, pings de la liste des serveurs compris. Le nom d'hôte et l'adresse peuvent être réécrits. |
-| `connection.ConnectionCloseEvent` | | une connexion venue pour jouer s'est fermée, après `PlayerQuitEvent` pour un joueur. |
-
-### Joueurs
-
-| Événement | | Publié quand… |
-| --- | :---: | --- |
-| `player.PlayerPreLoginEvent` | ✔ | un client donne son pseudo, avant que son identité soit vérifiée. Un plugin peut s'en porter garant. |
-| `player.PlayerLoginAttemptEvent` | ✔ | un client tente de se connecter. |
-| `player.PlayerJoinEvent` | | un joueur est entré dans le monde. |
-| `player.PlayerQuitEvent` | | un joueur quitte le monde. |
-| `player.PlayerMoveEvent` | ✔ | un joueur se déplace ou tourne. L'annuler le renvoie à `from()`. |
-| `player.PlayerInputEvent` | | un joueur appuie sur une touche de déplacement ou la relâche. |
-| `player.PlayerChatEvent` | ✔ | un joueur envoie un message, avant sa diffusion. |
-| `player.PlayerSignedChatEvent` | ✔ | idem, pour un message signé par le client (sous-type du précédent). |
-| `player.PlayerSwingEvent` | ✔ | un joueur balance le bras avec la touche d'attaque, qu'il touche quelque chose ou non. |
-| `player.PlayerAttackEntityEvent` | ✔ | un joueur frappe une entité, avant les dégâts. Dégâts, recul et coup balayé se modifient. |
-| `player.PlayerUseItemEvent` | ✔ | un joueur utilise ce qu'il tient sans viser de bloc. |
-| `player.PlayerDropItemEvent` | ✔ | un joueur appuie sur la touche pour jeter l'item en main. |
-| `player.PlayerPickupItemEvent` | ✔ | un joueur passe sur un item au sol. |
-| `player.PlayerSwapHandItemsEvent` | ✔ | un joueur échange les items de ses deux mains. |
-| `player.PlayerItemHeldEvent` | ✔ | un joueur sélectionne une autre case de la barre d'action. |
-| `player.PlayerOpenInventoryEvent` | ✔ | une fenêtre va s'ouvrir par-dessus l'inventaire du joueur (coffre, établi, coffre de l'Ender…). |
-| `player.PlayerPrepareCraftEvent` | | la grille de craft d'un joueur change, une fois la recette correspondante cherchée. |
-| `player.PlayerCraftItemEvent` | ✔ | un joueur prend le résultat d'un craft, avant que les ingrédients soient retirés. |
-| `player.PlayerCreateMapEvent` | ✔ | un joueur utilise une carte vierge. |
-| `player.PlayerDeathEvent` | | un joueur meurt (sous-type de `EntityDeathEvent`). |
-| `player.PlayerRespawnEvent` | | un joueur mort clique sur « Réapparaître ». |
-| `player.PlayerDialogActionEvent` | | un joueur clique sur un bouton de dialogue avec une action personnalisée. |
-| `player.PlayerPostEffectsModifyEvent` | ✔ | les post-effets d'un joueur vont changer. |
-
-### Blocs
-
-| Événement | | Publié quand… |
-| --- | :---: | --- |
-| `block.BlockBreakEvent` | ✔ | un joueur casse un bloc, avant qu'il soit retiré. `drops()` se modifie. |
-| `block.BlockPlaceEvent` | ✔ | un joueur pose un bloc, avant qu'il soit écrit dans le monde. |
-| `block.BlockDispenseEvent` | ✔ | un distributeur ou un dropper va agir avec un item. |
-| `block.HopperMoveItemEvent` | ✔ | un entonnoir va pousser ou tirer des items. |
-| `block.HopperPickupItemEvent` | ✔ | un entonnoir va ramasser un item posé au-dessus de lui. |
-
-### Entités
-
-| Événement | | Publié quand… |
-| --- | :---: | --- |
-| `entity.EntityDamageEvent` | ✔ | une entité va subir des dégâts, avant l'armure et le recul. |
-| `entity.EntityBlockAttackEvent` | ✔ | un bouclier levé va bloquer un coup. L'annuler laisse passer le coup. |
-| `entity.EntityResurrectEvent` | ✔ | un totem d'immortalité va sauver une entité. |
-| `entity.EntityDeathEvent` | | une entité meurt. |
-| `entity.EntityEffectEvent` | ✔ | un effet va être ajouté, modifié, retiré ou expirer. |
-| `entity.EntityShootProjectileEvent` | ✔ | une entité tire ou lance un projectile (arc, arbalète, trident…). |
-| `entity.ProjectileHitEvent` | ✔ | un projectile touche une entité ou un bloc. L'annuler le laisse continuer. |
-
-### Mobs
-
-| Événement | | Publié quand… |
-| --- | :---: | --- |
-| `mob.MobTargetEvent` | ✔ | un mob va prendre une nouvelle cible. |
-| `mob.MobChangeBlockEvent` | ✔ | un mob va changer un bloc (un enderman qui en prend un, un zombie qui casse une porte…). |
-| `mob.MobExplodeEvent` | ✔ | un mob va exploser, comme un creeper. |
-| `mob.MobConvertEvent` | ✔ | un mob va se changer en un autre (un zombie qui se noie, une meuhshroom tondue…). |
-| `mob.MobTeleportEvent` | ✔ | un mob va se téléporter de lui-même, comme un enderman. |
-| `mob.MobShearEvent` | ✔ | un joueur va tondre un mob. |
-| `mob.CubeSplitEvent` | ✔ | un slime, un cube de magma ou un cube de soufre meurt et va se diviser. |
-| `mob.SulfurCubeSwallowEvent` | ✔ | un cube de soufre va avaler un bloc. |
-| `mob.SulfurCubeKickEvent` | ✔ | un cube de soufre qui tient un bloc va être projeté. |
-
-### Redstone
-
-Publiés sur le thread de la région, construits seulement si quelqu'un écoute. Voir
-[Redstone](/fr/guides/redstone/).
-
-| Événement | | Publié quand… |
-| --- | :---: | --- |
-| `redstone.RedstoneDustPowerEvent` | ✔ | de la poudre de redstone va changer la puissance qu'elle porte. |
-| `redstone.RedstoneOutputEvent` | ✔ | un composant va changer le signal qu'il émet (levier, bouton, torche…). |
-| `redstone.RedstoneInputEvent` | ✔ | un bloc qui écoute la redstone va réagir au fait d'être alimenté ou non. |
-| `redstone.RedstoneUpdateEvent` | ✔ | un bloc de redstone apprend qu'un de ses voisins a changé. |
-| `redstone.PistonExtendEvent` | ✔ | un piston va s'étendre. `movedBlocks()` et `brokenBlocks()` disent ce qu'il pousse. |
-| `redstone.PistonRetractEvent` | ✔ | un piston va se rétracter. |
-
-### Agriculture
-
-Publiés sur le thread de la région, construits seulement si quelqu'un écoute. Voir
-[Agriculture](/fr/guides/farming/).
-
-| Événement | | Publié quand… |
-| --- | :---: | --- |
-| `farming.SoilTillEvent` | ✔ | un joueur va labourer un bloc avec une houe. |
-| `farming.SoilMoistureEvent` | ✔ | une terre labourée va devenir plus humide ou plus sèche. |
-| `farming.SoilRevertEvent` | ✔ | une terre labourée va redevenir de la terre. |
-| `farming.SoilTrampleEvent` | ✔ | une entité qui atterrit sur une terre labourée va la piétiner (sous-type du précédent). |
-| `farming.PlantGrowEvent` | ✔ | une plante va pousser. |
-| `farming.PlantFertilizeEvent` | ✔ | un engrais va être utilisé sur une plante. |
-| `farming.HarvestEvent` | ✔ | un bloc agricole va lâcher ce qu'il donne. |
-
-### Portails
-
-Voir [Portails](/fr/guides/portals/).
-
-| Événement | | Publié quand… |
-| --- | :---: | --- |
-| `portal.PortalOpenEvent` | ✔ | un cadre va s'ouvrir. |
-| `portal.PortalFrameFillEvent` | ✔ | un bloc de cadre va être complété (un œil de l'Ender dans un cadre de portail de l'End…). |
-| `portal.PortalCloseEvent` | ✔ | un portail va se fermer. |
-| `portal.PortalExitCreateEvent` | ✔ | la sortie dont un voyageur a besoin va être construite de l'autre côté. |
-| `portal.EntityPortalEnterEvent` | ✔ | une entité entre dans un portail. |
-| `portal.EntityPortalReadyEvent` | ✔ | une entité a attendu assez longtemps dans un portail et va voyager. |
-| `portal.EntityPortalTeleportEvent` | ✔ | la sortie d'un voyageur est connue, juste avant qu'il soit déplacé. |
-| `portal.EntityPortalExitEvent` | | une entité est sortie d'un portail de l'autre côté. |
-| `portal.EntityPortalLeaveEvent` | | une entité est sortie d'un portail sans voyager. |
-| `portal.PlayerCreditsEvent` | ✔ | le générique va défiler pour un joueur. |
+Les événements sont dans `fr.fidorial.event`, un sous-package par famille : `player`, `block`,
+`entity`, `mob`, `connection`, `fluid`, `redstone`, `farming`, `portal` et `server`. La
+[Javadoc](https://javadocs.fidorial.moe) les liste tous, et dit pour chacun quand il est publié, sur
+quel thread, et ce qu'un listener peut y changer. Un événement annulable implémente `Cancellable`.

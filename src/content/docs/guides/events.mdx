@@ -166,8 +166,10 @@ that is not the same thread:
 
 - **The thread of the region** that owns the block or the entity: block events
   (`BlockBreakEvent`, `BlockPlaceEvent`, dispensers, hoppers), `PlayerJoinEvent`,
-  `PlayerMoveEvent`, the item events (`PlayerUseItemEvent`, `PlayerDropItemEvent`…), attacks and
-  damage (`PlayerAttackEntityEvent`, `EntityDamageEvent`), mob, redstone, farming and portal events.
+  `PlayerMoveEvent`, `PlayerTeleportEvent`, clicks on blocks and entities
+  (`PlayerInteractBlockEvent`, `PlayerInteractEntityEvent`), the item events (`PlayerUseItemEvent`,
+  `PlayerDropItemEvent`…), attacks and damage (`PlayerAttackEntityEvent`, `EntityDamageEvent`), mob,
+  redstone, fluid, farming and portal events.
   You can change the block or the entity directly in the listener.
 - **A network thread**: the [connection events](/guides/connections/) (`ConnectionHandshakeEvent`,
   `PlayerPreLoginEvent`, `ConnectionCloseEvent`), chat (`PlayerChatEvent`), login
@@ -278,130 +280,10 @@ if (!event.isCancelled()) {
 `post` delivers the event synchronously, on the calling thread, and returns it as the listeners left
 it.
 
-## Event list
+## Finding an event
 
-All events live in `fr.fidorial.event` and its subpackages. ✔ marks the cancellable ones.
-
-### Server
-
-| Event | | Posted when… |
-| --- | :---: | --- |
-| `server.ServerStartedEvent` | | the server has finished starting (worlds loaded, plugins enabled, network open). |
-| `server.ServerStoppingEvent` | | the server starts shutting down, before players are kicked and plugins disabled. |
-| `server.ServerStatusRequestEvent` | | a client asks for the status shown in the server list. |
-| `server.GameRuleChangeEvent` | ✔ | right before a game rule changes, server-wide or in one world. `setNewValue(...)` changes the value applied. |
-
-### Connections
-
-| Event | | Posted when… |
-| --- | :---: | --- |
-| `connection.ConnectionHandshakeEvent` | ✔ | a client opens a connection, server list pings included. The host name and the address can be rewritten. |
-| `connection.ConnectionCloseEvent` | | a connection that came to log in has closed, after `PlayerQuitEvent` for a player. |
-
-### Players
-
-| Event | | Posted when… |
-| --- | :---: | --- |
-| `player.PlayerPreLoginEvent` | ✔ | a client gives its name, before its identity is checked. A plugin can vouch for it. |
-| `player.PlayerLoginAttemptEvent` | ✔ | a client tries to log in. |
-| `player.PlayerJoinEvent` | | a player has entered the world. |
-| `player.PlayerQuitEvent` | | a player leaves the world. |
-| `player.PlayerMoveEvent` | ✔ | a player moves or turns. Cancelling teleports them back to `from()`. |
-| `player.PlayerInputEvent` | | a player presses or releases a movement key. |
-| `player.PlayerChatEvent` | ✔ | a player sends a message, before it is broadcast. |
-| `player.PlayerSignedChatEvent` | ✔ | same, for a message signed by the client (subtype of the previous one). |
-| `player.PlayerSwingEvent` | ✔ | a player swings their arm with the attack key, whether or not they hit something. |
-| `player.PlayerAttackEntityEvent` | ✔ | a player hits an entity, before damage. Damage, knockback and sweeping can be changed. |
-| `player.PlayerUseItemEvent` | ✔ | a player uses what they hold without aiming at a block. |
-| `player.PlayerDropItemEvent` | ✔ | a player presses the drop key with an item in hand. |
-| `player.PlayerPickupItemEvent` | ✔ | a player walks over an item on the ground. |
-| `player.PlayerSwapHandItemsEvent` | ✔ | a player swaps the items of their two hands. |
-| `player.PlayerItemHeldEvent` | ✔ | a player selects another hotbar slot. |
-| `player.PlayerOpenInventoryEvent` | ✔ | a window is about to open over the player's inventory (chest, crafting table, ender chest…). |
-| `player.PlayerPrepareCraftEvent` | | the crafting grid of a player changes, once the server looked for a matching recipe. |
-| `player.PlayerCraftItemEvent` | ✔ | a player takes the result of a craft, before the ingredients are taken. |
-| `player.PlayerCreateMapEvent` | ✔ | a player uses an empty map. |
-| `player.PlayerDeathEvent` | | a player dies (subtype of `EntityDeathEvent`). |
-| `player.PlayerRespawnEvent` | | a dead player clicks "Respawn". |
-| `player.PlayerDialogActionEvent` | | a player clicks a dialog button with a custom action. |
-| `player.PlayerPostEffectsModifyEvent` | ✔ | a player's post effects are about to change. |
-
-### Blocks
-
-| Event | | Posted when… |
-| --- | :---: | --- |
-| `block.BlockBreakEvent` | ✔ | a player breaks a block, before it is removed. `drops()` can be changed. |
-| `block.BlockPlaceEvent` | ✔ | a player places a block, before it is written to the world. |
-| `block.BlockDispenseEvent` | ✔ | a dispenser or a dropper is about to act with an item. |
-| `block.HopperMoveItemEvent` | ✔ | a hopper is about to push or pull items. |
-| `block.HopperPickupItemEvent` | ✔ | a hopper is about to pick up an item lying above it. |
-
-### Entities
-
-| Event | | Posted when… |
-| --- | :---: | --- |
-| `entity.EntityDamageEvent` | ✔ | an entity is about to take damage, before armour and knockback. |
-| `entity.EntityBlockAttackEvent` | ✔ | a raised shield is about to block a hit. Cancelling lets the hit through. |
-| `entity.EntityResurrectEvent` | ✔ | a totem of undying is about to save an entity. |
-| `entity.EntityDeathEvent` | | an entity dies. |
-| `entity.EntityEffectEvent` | ✔ | a status effect is about to be added, changed, removed or expire. |
-| `entity.EntityShootProjectileEvent` | ✔ | an entity shoots or throws a projectile (bow, crossbow, trident…). |
-| `entity.ProjectileHitEvent` | ✔ | a projectile hits an entity or a block. Cancelling lets it fly on. |
-
-### Mobs
-
-| Event | | Posted when… |
-| --- | :---: | --- |
-| `mob.MobTargetEvent` | ✔ | a mob is about to take a new target. |
-| `mob.MobChangeBlockEvent` | ✔ | a mob is about to change a block (an enderman picking one up, a zombie breaking a door…). |
-| `mob.MobExplodeEvent` | ✔ | a mob is about to explode, like a creeper. |
-| `mob.MobConvertEvent` | ✔ | a mob is about to turn into another (a zombie drowning, a mooshroom sheared…). |
-| `mob.MobTeleportEvent` | ✔ | a mob is about to teleport by itself, like an enderman. |
-| `mob.MobShearEvent` | ✔ | a player is about to shear a mob. |
-| `mob.CubeSplitEvent` | ✔ | a slime, a magma cube or a sulfur cube dies and is about to split. |
-| `mob.SulfurCubeSwallowEvent` | ✔ | a sulfur cube is about to swallow a block. |
-| `mob.SulfurCubeKickEvent` | ✔ | a sulfur cube holding a block is about to be sent flying. |
-
-### Redstone
-
-Posted on the region's thread, only built while someone listens. See [Redstone](/guides/redstone/).
-
-| Event | | Posted when… |
-| --- | :---: | --- |
-| `redstone.RedstoneDustPowerEvent` | ✔ | redstone dust is about to change the power it carries. |
-| `redstone.RedstoneOutputEvent` | ✔ | a component is about to change the signal it emits (lever, button, torch…). |
-| `redstone.RedstoneInputEvent` | ✔ | a block that listens to redstone is about to react to being powered or unpowered. |
-| `redstone.RedstoneUpdateEvent` | ✔ | a redstone block is told that one of its neighbours changed. |
-| `redstone.PistonExtendEvent` | ✔ | a piston is about to extend. `movedBlocks()` and `brokenBlocks()` say what it pushes. |
-| `redstone.PistonRetractEvent` | ✔ | a piston is about to retract. |
-
-### Farming
-
-Posted on the region's thread, only built while someone listens. See [Farming](/guides/farming/).
-
-| Event | | Posted when… |
-| --- | :---: | --- |
-| `farming.SoilTillEvent` | ✔ | a player is about to till a block with a hoe. |
-| `farming.SoilMoistureEvent` | ✔ | farmland is about to get wetter or drier. |
-| `farming.SoilRevertEvent` | ✔ | farmland is about to turn back into dirt. |
-| `farming.SoilTrampleEvent` | ✔ | an entity landing on farmland is about to trample it (subtype of the previous one). |
-| `farming.PlantGrowEvent` | ✔ | a plant is about to grow. |
-| `farming.PlantFertilizeEvent` | ✔ | a fertilizer is about to be used on a plant. |
-| `farming.HarvestEvent` | ✔ | a farming block is about to drop what it gives. |
-
-### Portals
-
-See [Portals](/guides/portals/).
-
-| Event | | Posted when… |
-| --- | :---: | --- |
-| `portal.PortalOpenEvent` | ✔ | a frame is about to open. |
-| `portal.PortalFrameFillEvent` | ✔ | a block of a frame is about to be completed (an eye of ender in an end portal frame…). |
-| `portal.PortalCloseEvent` | ✔ | a portal is about to close. |
-| `portal.PortalExitCreateEvent` | ✔ | the exit a traveller needs is about to be built on the other side. |
-| `portal.EntityPortalEnterEvent` | ✔ | an entity steps into a portal. |
-| `portal.EntityPortalReadyEvent` | ✔ | an entity waited long enough in a portal and is about to travel. |
-| `portal.EntityPortalTeleportEvent` | ✔ | the exit of a traveller is known, right before it is moved. |
-| `portal.EntityPortalExitEvent` | | an entity came out of a portal on the other side. |
-| `portal.EntityPortalLeaveEvent` | | an entity stepped out of a portal without travelling. |
-| `portal.PlayerCreditsEvent` | ✔ | the credits are about to roll for a player. |
+Events live in `fr.fidorial.event`, one subpackage per family: `player`, `block`, `entity`, `mob`,
+`connection`, `fluid`, `redstone`, `farming`, `portal` and `server`. The
+[Javadoc](https://javadocs.fidorial.moe) lists them all, and says for each one when it is posted, on
+which thread, and what a listener may change. An event that can be cancelled implements
+`Cancellable`.

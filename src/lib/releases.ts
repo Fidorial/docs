@@ -118,7 +118,7 @@ const BODY_BRANCH = /Automated development build from `([^`]+)`/;
 const BODY_COMMIT = /Commit:\s*([0-9a-f]{7,40})\b/i;
 const SHA = /^[0-9a-f]{40}$/i;
 const SHA_IN_TEXT = /\b([0-9a-f]{40})\b/i;
-const DEV_TAG = /^dev-(\d+\.\d+)-/;
+const DEV_TAG = /^dev-(\d+(?:\.\d+)+)-/;
 const MAVEN_VERSION = /^(.+)-build\.(\d+)\+(.+)$/;
 const JAR_VERSION = /^Fidorial-(.+)\.jar$/;
 

@@ -121,6 +121,11 @@ reçoivent lit la lumière, le ciel, la pluie et l'eau autour d'un bloc, fait po
 qui publie `PlantGrowEvent`), change et détruit des blocs, les récolte et fait tomber des items. Sa
 lecture est permise depuis n'importe quel thread.
 
+`harvest(...)` fait tomber d'un coup ce que donne un bloc. Pour remplacer un bloc toi-même, tire
+d'abord sa récolte avec `rollHarvest(...)`, qui publie `HarvestEvent` et renvoie les piles sans les
+faire tomber, puis fais-les tomber avec `dropItem(...)` une fois le bloc remplacé. Le serveur fait de
+même, pour qu'un bloc resté debout ne donne jamais sa récolte en plus.
+
 ## Les items et les sols
 
 Le registre dit aussi ce que les items font à la terre :

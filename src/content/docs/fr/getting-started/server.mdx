@@ -19,7 +19,7 @@ import { Aside, FileTree, Steps } from '@astrojs/starlight/components';
 3. **Lance-le** depuis ce dossier :
 
    ```sh
-   java -Xms2G -Xmx4G -jar Fidorial-26.4-build.2+0.1.0.jar
+   java -Xms2G -Xmx4G -jar Fidorial-26.4.1-build.1+0.1.0.jar
    ```
 
    Le premier démarrage a besoin d'internet : le lanceur télécharge les bibliothèques dont le serveur
@@ -44,7 +44,7 @@ ne sont lus qu'au démarrage. Chaque clé est décrite dans
 ## Le dossier du serveur
 
 <FileTree>
-- Fidorial-26.4-build.2+0.1.0.jar
+- Fidorial-26.4.1-build.1+0.1.0.jar
 - config/
   - fidorial.yaml réglages de tout le serveur
   - fidorial-world-default.yaml réglages communs à tous les mondes
@@ -63,6 +63,7 @@ ne sont lus qu'au démarrage. Chaque clé est décrite dans
 - plugins/ les jars de plugins, et un dossier par plugin
 - libraries/ téléchargées par le lanceur
 - codeofconduct/ textes de l'écran de Code de conduite
+- logs/ latest.log, et les logs précédents, compressés
 - spark/ fichiers temporaires du profileur
 - faststats/config.properties réglages des statistiques d'utilisation
 - ops.json
@@ -79,6 +80,9 @@ vanilla sait lire (voir [`storage.region-compression`](/fr/reference/configurati
 
 La console est interactive : elle complète les commandes et les colore pendant que tu tapes. Les
 commandes s'y tapent sans le `/` du début. La console a toutes les permissions d'un opérateur.
+
+Les logs défilent au-dessus de l'invite, et sont aussi écrits dans `logs/latest.log`. À chaque
+démarrage et chaque nouveau jour, le fichier précédent est compressé en `logs/<date>-<n>.log.gz`.
 
 `stop` (ou `s`) sauvegarde les mondes, expulse les joueurs, désactive les plugins et arrête le
 serveur. Un `Ctrl+C` fait la même chose.
@@ -104,6 +108,7 @@ du même nom prend le nom court ; celle du serveur reste joignable avec son espa
 | `/respawn` | | `fidorial.command.respawn` | Faire réapparaître les joueurs bloqués sur l'écran de mort. |
 | `/forceload` | | `fidorial.command.forceload` | Garder des chunks chargés sans joueur autour. |
 | `/fillbiome` | | `fidorial.command.fillbiome` | Repeindre les biomes d'une zone. |
+| `/worldborder` | | `fidorial.command.worldborder` | `get`, `set`, `add`, `center`, `damage`, `warning` : la [bordure](/fr/guides/worlds/#la-bordure-du-monde) du monde où tu te trouves. |
 | `/place` | | `fidorial.command.place` | Poser un modèle de structure, une structure ou un pool jigsaw d'un data pack. |
 | `/locate` | | `fidorial.command.locate` | Trouver la structure de data pack la plus proche. |
 | `/datapack` | | `fidorial.command.datapack` | Lister et recharger les data packs. |
@@ -163,6 +168,8 @@ jamais.
 
 ## Derrière un proxy
 
+### Velocity
+
 Fidorial gère le forwarding moderne de [Velocity](https://velocitypowered.com/). Dans
 `config/fidorial.yaml` :
 
@@ -176,3 +183,29 @@ network:
 et mets `player-info-forwarding-mode = "modern"` dans `velocity.toml`. Les joueurs sont alors
 authentifiés par le proxy, quoi que dise `online-mode`. Pour accepter les joueurs envoyés par un autre
 serveur avec `/transfer`, mets `network.accepts-transfers` à `true`.
+
+### HAProxy et répartiteurs de charge
+
+Les répartiteurs de charge et les services anti-DDoS (HAProxy, nginx, Traefik, TCPShield…) donnent au
+serveur la vraie adresse de chaque client avec le protocole PROXY. Active-le dans
+`config/fidorial.yaml` :
+
+```yaml
+network:
+  proxy-protocol:
+    enabled: true
+    trusted-proxies: [10.0.0.0/8]
+```
+
+et, avec HAProxy, ajoute `send-proxy-v2` (ou `send-proxy`) à la ligne `server` : les deux versions de
+l'en-tête sont lues. L'adresse qu'il porte devient celle du joueur, pour les bans et les logs.
+
+- Tant qu'il est activé, chaque connexion doit commencer par l'en-tête : les clients ne peuvent plus
+  se connecter directement, seulement à travers le proxy.
+- `trusted-proxies` liste les adresses depuis lesquelles se connectent les proxys, en adresses IP ou
+  en blocs CIDR. Les connexions venues d'ailleurs sont fermées avant que quoi que ce soit soit lu.
+  Laissée vide (par défaut), l'en-tête est accepté depuis n'importe quelle adresse : assure-toi alors
+  que seuls les proxys peuvent atteindre le port, sinon n'importe qui pourrait se faire passer pour
+  n'importe quelle adresse.
+- Ça fonctionne avec Velocity : un proxy Velocity peut se trouver derrière un répartiteur de charge,
+  et c'est alors l'adresse que transmet Velocity qui l'emporte.

@@ -86,6 +86,9 @@ player.execute(() -> {
 | `respawnPoint()`, `setRespawnPoint(...)`, `respawn()` | Le point de réapparition ; forcer la réapparition depuis l'écran de mort. |
 | `inventory()`, `enderChest()`, `heldItem()`, `equipment(slot)` | Voir [Items et inventaires](/fr/guides/items/). |
 | `input()` | Les touches enfoncées en ce moment (avancer, sauter, s'accroupir…). |
+| `velocityX()`, `velocityY()`, `velocityZ()`, `setVelocity(x, y, z)` | La vitesse en blocs par tick. C'est le client qui déplace le joueur : la vitesse lue est son dernier mouvement, et une vitesse donnée est reprise par le client (`setVelocity(0, 1.2, 0)` le projette en l'air). |
+| `fallDistance()`, `setFallDistance(d)` | La hauteur de chute du joueur. L'atterrissage blesse au-delà de trois blocs ; `0` lui épargne la chute en cours. |
+| `worldBorder()`, `setWorldBorder(border)`, `effectiveWorldBorder()` | Une bordure montrée à ce joueur seul ([guide](/fr/guides/worlds/#la-bordure-du-monde)). |
 | `ping()`, `address()`, `profile()`, `clientBrand()`, `connection()` | Les infos de connexion ; `connection()` est la [connexion](/fr/guides/connections/) du joueur. |
 | `setProfileProperties(properties)` | Remplace les propriétés du profil, comme `textures` qui porte la skin. Les autres voient le changement aussitôt ; le client du joueur lui-même seulement après s'être reconnecté. |
 | `activePostEffects()`, `activatePostEffect(key)`, `clearActivePostEffects()` | Les post-effets (shaders de resource pack). |
@@ -114,6 +117,24 @@ player.teleport(Location.of(world, 0.5, 100, 0.5))
 player.teleport(autreJoueur);   // vers une autre entité
 ```
 
+Avant qu'un joueur bouge, `PlayerTeleportEvent` permet à un listener de refuser la téléportation (le
+future se termine alors avec `false`) ou d'envoyer le joueur ailleurs avec `setTo(...)`, autre monde
+compris. Son `cause()` dit ce qui téléporte le joueur : `PLUGIN` pour `teleport(location)`, `COMMAND`
+pour `/tp`, `PORTAL`. Un plugin peut donner la sienne avec `teleport(location, cause)`.
+
+Un joueur continue de tomber après une téléportation. Pour l'arrêter, sur son thread :
+
+```java
+player.teleport(Location.of(world, 0.5, 200, 0.5)).thenAccept(ok -> {
+    if (ok) {
+        player.execute(() -> {
+            player.setVelocity(0, 0, 0);   // plus de vitesse
+            player.setFallDistance(0);     // pas de dégâts de chute à l'atterrissage
+        });
+    }
+});
+```
+
 `player.location()` donne la position actuelle (avec le monde, le yaw et le pitch) ;
 `location().blockX()`, `blockY()`, `blockZ()` l'arrondissent au bloc, `location().chunk()` donne son
 chunk.
@@ -137,6 +158,10 @@ ctx.server().registries().mobs().spawn(EntityTypeKeys.COW, player.location());
 
 `world.dropItem(location, stack)` et `world.dropExperience(location, amount)` font tomber des items et
 des orbes d'expérience.
+
+Chaque entité a une vitesse, en blocs par tick : `setVelocity(x, y, z)` lance un mob ou un item, qui la
+suit ensuite comme quand il se déplace tout seul. Une entité que le serveur ne déplace pas reste
+immobile. Change-la depuis le thread qui possède l'entité.
 
 ## Les joueurs hors ligne
 

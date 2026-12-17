@@ -54,9 +54,9 @@ We are going to write **Hello**, a small plugin that greets players when they jo
    }
 
    dependencies {
-       // The latest build for Minecraft 26.4. Pin an exact version (shown as "Plugin API"
+       // The latest build for Minecraft 26.4.1. Pin an exact version (shown as "Plugin API"
        // on the download page) to build against exactly the server you run.
-       compileOnly("fr.fidorial:fidorial-api:26.4-build.+")
+       compileOnly("fr.fidorial:fidorial-api:26.4.1-build.+")
    }
 
    java {
@@ -71,7 +71,7 @@ We are going to write **Hello**, a small plugin that greets players when they jo
    <Aside type="caution" title="Do not use 0.1.0-SNAPSHOT">
        `fr.fidorial:fidorial-api:0.1.0-SNAPSHOT` is an old artifact that no longer receives updates.
        Versions now follow the server builds: `<minecraft version>-build.<number>+<fidorial version>`,
-       for instance `26.4-build.2+0.1.0`.
+       for instance `26.4.1-build.1+0.1.0`.
    </Aside>
 
 2. **Describe the plugin in `fidorial.json`.**

@@ -46,11 +46,10 @@ To add a page: create the `.md`/`.mdx` file in `src/content/docs/`, add it to `s
 
 ## Code examples
 
-Examples must compile against the API of the documented branch (currently `dev/26.4`, API
-`fr.fidorial:fidorial-api:26.4-build.N+0.1.0`; the old `0.1.0-SNAPSHOT` is no longer published). When
+Examples must compile against the API of the documented branch (currently `dev/26.4.1`, API
+`fr.fidorial:fidorial-api:26.4.1-build.N+0.1.0`; the old `0.1.0-SNAPSHOT` is no longer published). When
 the API changes, check the affected pages in both languages, especially:
 
-- the event list in `guides/events.mdx`;
 - the services tables in `guides/services.mdx`;
 - the built-in commands in `getting-started/server.mdx` and the built-in permissions in
   `guides/permissions.mdx`;

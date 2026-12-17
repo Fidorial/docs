@@ -108,8 +108,10 @@ ctx.events().subscribe(BlockBreakEvent.class, event -> {
 | --- | --- |
 | `execute(world, chunk, task)` | as soon as possible, on the thread of the region owning the chunk |
 | `executeDelayed(world, chunk, task, ticks)` | after at least `ticks` ticks of that region |
+| `executeRepeating(world, chunk, task, delay, period)` | again and again, until cancelled ([see below](#repeating-a-task)) |
 | `isOwnedByCurrentThread(world, chunk)` | check whether you are already on the right thread |
 | `tpsSnapshots()` | performance of every region, worst first |
+| `tpsAt(world, chunk)`, `tpsAt(location)` | performance of the region owning a place ([see below](#measuring-the-regions)) |
 
 Scheduling at a position does **not** load its chunk: the section becomes occupied for a while so
 that a region runs the task, but the blocks may not be there. Load the chunk first with
@@ -126,28 +128,63 @@ world.chunkAsync(0, 0).thenAccept(chunk -> chunk.execute(() -> {
 
 ## Repeating a task
 
-There is no built-in repeating task: a task reschedules itself. For instance, to show a player's
-position every second:
+`executeRepeating(task, delay, period)` runs a task a first time after `delay` ticks, then every
+`period` ticks, until it is cancelled. The task is given its own `ScheduledTask`, so it can stop
+itself:
 
 ```java
-private volatile boolean active;
-
-private void everySecond(final Player player) {
-    player.executeDelayed(() -> {
-        if (!active) {
-            return; // the plugin stopped: don't reschedule
-        }
-        final Location at = player.location();
-        player.sendActionBar(Component.text("Position: " + at.blockX() + " " + at.blockY() + " " + at.blockZ()));
-        everySecond(player);
-    }, () -> { /* the player left: the loop ends on its own */ }, 20);
-}
+player.executeRepeating(task -> {
+    final Location at = player.location();
+    player.sendActionBar(Component.text("Position: " + at.blockX() + " " + at.blockY() + " " + at.blockZ()));
+}, 20, 20); // every second
 ```
 
+The ticks are those of the region running the task: the task of an entity follows it from region to
+region, and waits while its chunk is not ticked. Once the entity is removed (a player leaving, a mob
+dying), the task stops; a second `Runnable` is told, as with `execute`:
+
+```java
+player.executeRepeating(task -> {
+    if (player.health() >= player.maxHealth()) {
+        task.cancel(); // healed: stop here
+        return;
+    }
+    player.setHealth(Math.min(player.maxHealth(), player.health() + 1f));
+}, () -> ctx.logger().info("{} left, the regeneration stops", player.name()), 1, 40);
+```
+
+- `cancel()` works from any thread. A run already under way goes to its end, and the retired callback
+  does not run.
+- A `delay` of `0` counts as `1`. The `period` must be positive.
+- If the entity is already gone, `executeRepeating` returns an empty `Optional`: neither the task nor
+  the callback will run.
+
+At a position, the scheduler does the same with the world and the chunk:
+`scheduler.executeRepeating(world.key(), chunk, task, delay, period)`.
+
 <Aside type="caution">
-	Scheduled tasks are not tied to your plugin and are not cancelled when it stops. Set `active` to
-	`true` in `onEnable()` and to `false` in `onDisable()`, and check it in the task, as above.
+	Scheduled tasks are not tied to your plugin and are not cancelled when it stops. Keep the
+	`ScheduledTask` of a task that never ends on its own, and cancel it in `onDisable()`.
 </Aside>
+
+```java
+private ScheduledTask clock;
+
+@Override
+public void onEnable() {
+    final World world = ctx.server().worlds().get(Key.key("overworld")).orElseThrow();
+    world.scheduler().executeRepeating(world.key(), new ChunkPos(0, 0),
+                    task -> ctx.logger().info("Spawn ticked"), 0, 20 * 60)
+            .ifPresent(task -> clock = task);
+}
+
+@Override
+public void onDisable() {
+    if (clock != null) {
+        clock.cancel();
+    }
+}
+```
 
 ## Slow work
 
@@ -160,7 +197,6 @@ private ExecutorService io;
 
 @Override
 public void onEnable() {
-    active = true;
     io = Executors.newVirtualThreadPerTaskExecutor();
 
     ctx.events().subscribe(PlayerJoinEvent.class, event -> {
@@ -176,7 +212,6 @@ public void onEnable() {
 
 @Override
 public void onDisable() {
-    active = false;
     io.shutdown();
 }
 ```
@@ -208,6 +243,15 @@ for (final RegionTps region : ctx.server().scheduler().tpsSnapshots()) {
 | `cpuPercent()` | CPU time of the region, as a percentage of one core. Can go above 100 when it falls behind. |
 | `queuedTasks()` | Tasks waiting to run in the region. |
 | `tickets()` | What keeps it loaded and active: players, mobs, forced chunks… |
+
+`tpsAt(location)`, or `tpsAt(world, chunk)`, measures the one region owning a place: where a player
+stands, an island, a base. It is empty when no region is active there, or when the region has not
+ticked long enough to be measured:
+
+```java
+ctx.server().scheduler().tpsAt(player.location()).ifPresent(region ->
+        player.sendMessage(Component.text("TPS here: " + region.tps())));
+```
 
 ## Game speed
 

@@ -6,8 +6,8 @@ description: Télécharger un build du serveur Fidorial pour ta version de Minec
 import { Aside } from '@astrojs/starlight/components';
 import ReleaseDownloads from '../../../components/ReleaseDownloads.astro';
 
-Chaque version de Minecraft prise en charge par Fidorial a sa propre branche : `dev/26.4` pour
-Minecraft 26.4, `dev/26.3` pour la 26.3, etc. Chaque push sur l'une de ces branches compile le serveur
+Chaque version de Minecraft prise en charge par Fidorial a sa propre branche : `dev/26.4.1` pour
+Minecraft 26.4.1, `dev/26.4` pour la 26.4, etc. Chaque push sur l'une de ces branches compile le serveur
 et le publie en pre-release sur GitHub. Choisis la branche qui correspond à la version de tes joueurs,
 puis prends son dernier build. Une branche qui a suivi plusieurs versions de Minecraft, comme les
 snapshots de la 26.4, a une seconde rangée pour choisir la version exacte. Chaque build liste les
@@ -36,7 +36,7 @@ Fidorial demande **Java 25** ou plus récent. Place le jar dans un dossier vide 
 celui-ci :
 
 ```sh
-java -jar Fidorial-26.4-build.2+0.1.0.jar
+java -jar Fidorial-26.4.1-build.1+0.1.0.jar
 ```
 
 Au premier démarrage, le lanceur télécharge les bibliothèques dont le serveur a besoin dans
@@ -46,12 +46,12 @@ commandes) est dans [Lancer un serveur](/fr/getting-started/server/).
 
 ## Lire une version
 
-Une version de build ressemble à `26.4-build.2+0.1.0` :
+Une version de build ressemble à `26.4.1-build.1+0.1.0` :
 
 | Partie | Signification |
 | --- | --- |
-| `26.4` | La version de Minecraft que parle le build. Avant la sortie, elle nomme le snapshot, la pré-release ou la release candidate : `26.4-snapshot-8`, `26.4-pre-1`, `26.4-rc-2`. |
-| `build.2` | Le numéro du build sur cette branche, recompté depuis 1 à chaque changement de version de Minecraft. |
+| `26.4.1` | La version de Minecraft que parle le build. Avant la sortie, elle nomme le snapshot, la pré-release ou la release candidate : `26.4-snapshot-8`, `26.4-pre-1`, `26.4-rc-2`. |
+| `build.1` | Le numéro du build sur cette branche, recompté depuis 1 à chaque changement de version de Minecraft. |
 | `0.1.0` | La version de Fidorial lui-même. |
 
 Chaque build publie aussi l'API des plugins sous la même version, indiquée dans **API des plugins**

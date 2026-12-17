@@ -86,6 +86,9 @@ player.execute(() -> {
 | `respawnPoint()`, `setRespawnPoint(...)`, `respawn()` | Respawn point; force a respawn from the death screen. |
 | `inventory()`, `enderChest()`, `heldItem()`, `equipment(slot)` | See [Items and inventories](/guides/items/). |
 | `input()` | Keys currently pressed (forward, jump, sneak…). |
+| `velocityX()`, `velocityY()`, `velocityZ()`, `setVelocity(x, y, z)` | Speed in blocks per tick. The client moves the player, so the velocity read is its last move; a velocity set is taken over by the client (`setVelocity(0, 1.2, 0)` throws them up). |
+| `fallDistance()`, `setFallDistance(d)` | How far the player has fallen. Landing hurts past three blocks; `0` spares them the fall under way. |
+| `worldBorder()`, `setWorldBorder(border)`, `effectiveWorldBorder()` | A border shown to this player alone ([guide](/guides/worlds/#world-border)). |
 | `ping()`, `address()`, `profile()`, `clientBrand()`, `connection()` | Connection details; `connection()` is the player's [connection](/guides/connections/). |
 | `setProfileProperties(properties)` | Replaces the properties of the profile, such as the `textures` one carrying the skin. The others see the change at once; the player's own client only after logging in again. |
 | `activePostEffects()`, `activatePostEffect(key)`, `clearActivePostEffects()` | Post effects (resource pack shaders). |
@@ -114,6 +117,24 @@ player.teleport(Location.of(world, 0.5, 100, 0.5))
 player.teleport(otherPlayer);   // to another entity
 ```
 
+Before a player moves, `PlayerTeleportEvent` lets a listener refuse the teleport (the future then
+completes with `false`) or send the player elsewhere with `setTo(...)`, another world included. Its
+`cause()` says what teleports the player: `PLUGIN` for `teleport(location)`, `COMMAND` for `/tp`,
+`PORTAL`. A plugin can give its own with `teleport(location, cause)`.
+
+A player keeps falling after a teleport. To stop them, on their thread:
+
+```java
+player.teleport(Location.of(world, 0.5, 200, 0.5)).thenAccept(done -> {
+    if (done) {
+        player.execute(() -> {
+            player.setVelocity(0, 0, 0);   // no more speed
+            player.setFallDistance(0);     // no fall damage on landing
+        });
+    }
+});
+```
+
 `player.location()` gives the current position (with the world, the yaw and the pitch);
 `location().blockX()`, `blockY()`, `blockZ()` round it to the block, `location().chunk()` gives its
 chunk.
@@ -137,6 +158,10 @@ ctx.server().registries().mobs().spawn(EntityTypeKeys.COW, player.location());
 
 `world.dropItem(location, stack)` and `world.dropExperience(location, amount)` drop items and
 experience orbs.
+
+Every entity has a velocity, in blocks per tick: `setVelocity(x, y, z)` launches a mob or an item,
+which then follows it as when it moves by itself. An entity the server does not move keeps still.
+Change it from the thread owning the entity.
 
 ## Offline players
 

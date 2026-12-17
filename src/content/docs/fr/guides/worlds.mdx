@@ -1,6 +1,6 @@
 ---
 title: Mondes et génération
-description: Trouver, créer et décharger des mondes, générer le terrain, interroger le relief, et piloter règles du jeu, heure, météo, chunks et structures de data packs.
+description: Trouver, créer et décharger des mondes, générer le terrain, interroger le relief, et piloter règles du jeu, heure, météo, chunks, biomes, bordure du monde et structures de data packs.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -74,7 +74,7 @@ chunk (0 à 15), Y est absolu, et blocs et biomes se donnent par leurs clés gé
 ```java
 chunk.setBlock(x, y, z, BlockTypeKeys.STONE);
 chunk.setBlock(x, y, z, BlockTypeKeys.OAK_LOG, Map.of("axis", "x"));   // un état de bloc
-chunk.setBiome(x, y, z, BiomeKeys.DESERT);                             // la cellule 4×4×4 qui contient le bloc
+chunk.setBiome(x, y, z, BiomeKeys.DESERT);                             // le biome de ce bloc
 chunk.blockAt(x, y, z);                                                // ce qui a été posé jusque-là
 ```
 
@@ -157,6 +157,82 @@ overworld.lightLevel(Position.block(0, 64, 0));
 La lecture est permise depuis n'importe quel thread ; changer un bloc (`setBlockStateId`) passe par le
 thread de sa [région](/fr/guides/threads/). `Blocks.data("minecraft:oak_log[axis=x]")` lit un état de
 bloc, et `BlockData` lit et change ses propriétés.
+
+## Les biomes
+
+Chaque bloc a son propre biome. Un monde les lit et les change depuis n'importe quel thread ; un
+changement se fait sur le thread de la région qui possède le bloc, et les joueurs qui voient le chunk
+reçoivent ses nouveaux biomes :
+
+```java
+overworld.biomeAt(Position.block(0, 64, 0));                       // vide au-dessus ou en dessous du monde
+overworld.setBiome(Position.block(0, 64, 0), BiomeKeys.DESERT);    // CompletableFuture<Boolean>
+overworld.fillBiome(Position.block(-16, -64, -16), Position.block(16, 320, 16), BiomeKeys.CHERRY_GROVE)
+        .thenAccept(changed -> ctx.logger().info("{} blocs ont changé de biome", changed));
+overworld.fillBiome(new ChunkPos(2, 3), BiomeKeys.DESERT);         // tout un chunk, de bas en haut
+```
+
+`fillBiome` coupe la boîte à la hauteur du monde et se termine avec le nombre de blocs dont le biome a
+changé. Le biome doit être enregistré (voir [Registres](/fr/guides/registries/)), sinon l'appel lève une
+`IllegalArgumentException`. `/fillbiome` fait la même chose depuis le jeu.
+
+## Régénérer un chunk
+
+`regenerateChunk` redonne à un chunk les blocs, les block entities et les biomes que lui donne son
+générateur, comme à sa première génération :
+
+```java
+overworld.regenerateChunk(new ChunkPos(0, 0))
+        .thenRun(() -> ctx.logger().info("Le chunk 0 0 est comme neuf"));
+```
+
+Les entités du chunk sont retirées, sauf les joueurs, et les joueurs qui le voient le reçoivent à
+nouveau. Les conteneurs perdent leur contenu sans le répandre. Le chunk est chargé si besoin, généré
+hors des threads de région, puis remplacé sur le thread de la région qui le possède ; l'appel
+fonctionne depuis n'importe quel thread, et le future échoue si le chunk n'a pas pu être lu ou généré.
+
+## La bordure du monde
+
+Chaque monde a sa propre bordure, sauvegardée avec lui : celle que change `/worldborder`. Les joueurs
+qui en sortent prennent des dégâts et ne peuvent ni poser ni casser de blocs à l'extérieur.
+
+```java
+final WorldBorder border = overworld.worldBorder();
+border.setCenter(0, 0);
+border.setSize(2000);                     // tout de suite
+border.setSize(500, 20 * 60 * 10);        // rétrécit à 500 blocs en dix minutes
+border.setDamagePerBlock(0.5);            // par bloc au-delà de la zone sûre, à chaque tick
+border.setSafeZone(5);
+border.contains(Position.block(10, 64, 10));
+```
+
+La taille change au fil des ticks de jeu : une bordure qui rétrécit s'arrête pendant que le jeu est
+gelé. `targetSize()` et `remainingTransitionTicks()` disent où en est un changement,
+`distanceToEdge(x, z)` à quelle distance du bord se trouve un point. `setWarningDistance` et
+`setWarningTime` règlent quand l'écran d'un joueur vire au rouge. Les dégâts viennent de
+`combat.sources().outsideBorder()`, ce qui permet à un listener d'`EntityDamageEvent` de les
+reconnaître. Toutes les méthodes fonctionnent depuis n'importe quel thread.
+
+Un plugin peut aussi montrer à un joueur une bordure à lui, une arène par exemple :
+
+```java
+final WorldBorder arena = ctx.server().worlds().createWorldBorder();
+arena.setCenter(100, 100);
+arena.setSize(50);
+
+player.setWorldBorder(arena);   // ce joueur voit l'arène à la place de la bordure du monde
+player.setWorldBorder(null);    // retour à la bordure de son monde
+```
+
+<Aside type="caution">
+	Seul le client dessine une telle bordure, ce qui empêche le joueur de la traverser. Le serveur, lui,
+	blesse les joueurs et refuse leurs changements de blocs d'après la seule bordure de leur monde.
+</Aside>
+
+Plusieurs joueurs peuvent voir la même bordure, et chacun de ses changements leur parvient à tous.
+Elle reste quand un joueur change de monde, jusqu'à ce qu'elle soit remplacée ou retirée. Ses
+changements de taille suivent le temps de jeu de l'overworld. `player.effectiveWorldBorder()` donne la
+bordure que voit un joueur, quelle qu'elle soit.
 
 ## Les structures de data packs
 

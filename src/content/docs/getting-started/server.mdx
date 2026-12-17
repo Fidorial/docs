@@ -17,7 +17,7 @@ import { Aside, FileTree, Steps } from '@astrojs/starlight/components';
 3. **Start it** from that folder:
 
    ```sh
-   java -Xms2G -Xmx4G -jar Fidorial-26.4-build.2+0.1.0.jar
+   java -Xms2G -Xmx4G -jar Fidorial-26.4.1-build.1+0.1.0.jar
    ```
 
    The first start needs an internet connection: the launcher downloads the libraries the server
@@ -39,7 +39,7 @@ startup. Every key is described in [Server configuration](/reference/configurati
 ## The server folder
 
 <FileTree>
-- Fidorial-26.4-build.N+0.1.0.jar
+- Fidorial-26.4.1-build.N+0.1.0.jar
 - config/
   - fidorial.yaml server-wide settings
   - fidorial-world-default.yaml settings shared by every world
@@ -58,6 +58,7 @@ startup. Every key is described in [Server configuration](/reference/configurati
 - plugins/ plugin jars, and a folder per plugin
 - libraries/ downloaded by the launcher
 - codeofconduct/ texts of the Code of Conduct screen
+- logs/ latest.log, and the earlier logs, compressed
 - spark/ temporary files of the profiler
 - faststats/config.properties usage statistics settings
 - ops.json
@@ -74,6 +75,9 @@ Fidorial opens in vanilla, as long as its chunks use a compression vanilla reads
 
 The console is interactive: it completes commands and colours them as you type. Commands are typed
 without the leading `/`. The console holds every permission an operator holds.
+
+Logs scroll above the prompt, and are also written to `logs/latest.log`. At each start and each new
+day, the previous file is compressed into `logs/<date>-<n>.log.gz`.
 
 `stop` (or `s`) saves the worlds, kicks the players, disables the plugins and stops the server. A
 `Ctrl+C` does the same.
@@ -99,6 +103,7 @@ name takes the short name; the built-in one stays reachable with its namespace.
 | `/respawn` | | `fidorial.command.respawn` | Respawn players stuck on the death screen. |
 | `/forceload` | | `fidorial.command.forceload` | Keep chunks loaded with no player around. |
 | `/fillbiome` | | `fidorial.command.fillbiome` | Repaint the biomes of an area. |
+| `/worldborder` | | `fidorial.command.worldborder` | `get`, `set`, `add`, `center`, `damage`, `warning`: the [border](/guides/worlds/#world-border) of the world you are in. |
 | `/place` | | `fidorial.command.place` | Place a structure template, a jigsaw structure or a jigsaw pool from a data pack. |
 | `/locate` | | `fidorial.command.locate` | Find the nearest data pack structure. |
 | `/datapack` | | `fidorial.command.datapack` | List and reload the data packs. |
